@@ -51,7 +51,7 @@ jobs:
 
   build-and-accept:
     name: Build & Accept (${{ matrix.arch }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     needs: verify
     strategy:
       fail-fast: false
@@ -59,8 +59,10 @@ jobs:
         include:
           - arch: amd64
             platform: linux/amd64
+            runner: ubuntu-latest
           - arch: arm64
             platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -107,7 +109,7 @@ jobs:
             -v "$TMP_ROOT/downloads:/downloads" \
             -v "$TMP_ROOT/runtime:/work" \
             umd-web:accept-${{ matrix.arch }}
-          trap 'docker rm -f umd-accept-${{ matrix.arch }} >/dev/null 2>&1 || true; rm -rf "$TMP_ROOT"' EXIT
+          trap 'docker rm -f umd-accept-${{ matrix.arch }} >/dev/null 2>&1 || true; sudo rm -rf "$TMP_ROOT" || true' EXIT
           for _ in $(seq 1 45); do
             if curl -fs http://127.0.0.1:18091/api/health >/tmp/health.json 2>/dev/null; then
               break

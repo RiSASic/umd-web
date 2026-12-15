@@ -103,7 +103,7 @@ jobs:
             -v "$TMP_ROOT/downloads:/downloads" \
             -v "$TMP_ROOT/runtime:/work" \
             umd-web:ci-test
-          trap 'docker rm -f umd-ci-smoke >/dev/null 2>&1 || true; rm -rf "$TMP_ROOT"' EXIT
+          trap 'docker rm -f umd-ci-smoke >/dev/null 2>&1 || true; sudo rm -rf "$TMP_ROOT" || true' EXIT
           for _ in $(seq 1 30); do
             if curl -fs http://127.0.0.1:18090/api/health >/tmp/health.json 2>/dev/null; then
               break

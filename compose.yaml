@@ -2,7 +2,7 @@ name: umd-web
 
 services:
   umd-web:
-    image: ${UMD_IMAGE:-ghcr.io/ritacuk/umd-web:0.1.0}
+    image: ${UMD_IMAGE:-ghcr.io/risasic/umd-web:0.1.0}
     container_name: umd-web
     restart: unless-stopped
     init: true
@@ -59,7 +59,7 @@ services:
   # Enable with: docker compose --profile tg-desktop up -d
   umd-tg-desktop:
     profiles: ["tg-desktop"]
-    image: ${UMD_TG_DESKTOP_IMAGE:-ghcr.io/ritacuk/umd-web-tg-desktop:0.1.0}
+    image: ${UMD_TG_DESKTOP_IMAGE:-ghcr.io/risasic/umd-web-tg-desktop:0.1.0}
     container_name: umd-tg-desktop
     restart: unless-stopped
     init: true
@@ -83,7 +83,7 @@ services:
   # Enable with: docker compose --profile x-browser up -d
   umd-x-browser:
     profiles: ["x-browser"]
-    image: ${UMD_X_BROWSER_IMAGE:-ghcr.io/ritacuk/umd-web-x-browser:0.1.0}
+    image: ${UMD_X_BROWSER_IMAGE:-ghcr.io/risasic/umd-web-x-browser:0.1.0}
     container_name: umd-x-browser
     restart: unless-stopped
     init: true

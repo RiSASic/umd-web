@@ -55,5 +55,5 @@ UMD_PORT=9090
 ## 7. 如何验证镜像来源（SBOM 与构建证明）？
 每次正式 Release 都会附带 SPDX SBOM 和 GitHub Build Provenance 签名，可用 GitHub CLI 校验：
 ```bash
-gh attestation verify oci://ghcr.io/ritacuk/umd-web:0.1.0 --owner Ritacuk
+gh attestation verify oci://ghcr.io/risasic/umd-web:0.1.0 --owner RiSASic
 ```

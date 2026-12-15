@@ -49,8 +49,8 @@ Supports **Linux AMD64** and **Linux ARM64**.
 
 ```bash
 mkdir -p umd-web && cd umd-web
-curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/.env.example
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/.env.example
 cp .env.example .env
 ```
 
@@ -91,12 +91,12 @@ Using **Antigravity, Claude Code, Codex CLI, Cursor, or Windsurf**? Copy the rea
   ```
 - **Host Network Mode (Linux)** — useful for physical NIC interface binding or when Docker bridge cannot reach Telegram data centers:
   ```bash
-  curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.hostnet.yaml
+  curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/compose.hostnet.yaml
   docker compose -f compose.yaml -f compose.hostnet.yaml up -d
   ```
 - **Build from Source**:
   ```bash
-  git clone https://github.com/Ritacuk/umd-web.git
+  git clone https://github.com/RiSASic/umd-web.git
   cd umd-web
   cp .env.example .env
   mkdir -p data downloads runtime

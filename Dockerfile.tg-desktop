@@ -8,7 +8,7 @@ ARG APT_MIRROR=""
 
 LABEL org.opencontainers.image.title="UMD-Web Telegram Desktop Relay" \
       org.opencontainers.image.description="Optional isolated Official Telegram Desktop noVNC relay for UMD-Web" \
-      org.opencontainers.image.source="https://github.com/Ritacuk/umd-web" \
+      org.opencontainers.image.source="https://github.com/RiSASic/umd-web" \
       org.opencontainers.image.licenses="GPL-3.0-only"
 
 ENV DEBIAN_FRONTEND=noninteractive \

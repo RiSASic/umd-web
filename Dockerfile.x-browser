@@ -7,7 +7,7 @@ ARG APT_MIRROR=""
 
 LABEL org.opencontainers.image.title="UMD-Web X Browser Helper" \
       org.opencontainers.image.description="Optional isolated browser helper for interactive site login in UMD-Web" \
-      org.opencontainers.image.source="https://github.com/Ritacuk/umd-web" \
+      org.opencontainers.image.source="https://github.com/RiSASic/umd-web" \
       org.opencontainers.image.licenses="GPL-3.0-only"
 
 RUN if [ -n "$APT_MIRROR" ]; then \

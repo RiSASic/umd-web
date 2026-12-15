@@ -39,7 +39,7 @@ if [ "$BUILD_MODE" = "1" ]; then
     echo "[umd-web] 3/4 Restarting umd-web..."
     docker compose -f "$COMPOSE_FILE" -f "$PROJ_DIR/compose.build.yaml" up -d umd-web
 else
-    echo "[umd-web] 2/4 Pulling configured image (${UMD_IMAGE:-ghcr.io/ritacuk/umd-web:0.1.0})..."
+    echo "[umd-web] 2/4 Pulling configured image (${UMD_IMAGE:-ghcr.io/risasic/umd-web:0.1.0})..."
     docker compose -f "$COMPOSE_FILE" pull umd-web
     echo "[umd-web] 3/4 Restarting umd-web..."
     docker compose -f "$COMPOSE_FILE" up -d umd-web

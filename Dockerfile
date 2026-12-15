@@ -40,8 +40,8 @@ ARG PIP_INDEX_URL=""
 
 LABEL org.opencontainers.image.title="UMD-Web" \
       org.opencontainers.image.description="Self-hosted Docker Web media & cloud-drive downloader based on link-downloader" \
-      org.opencontainers.image.url="https://github.com/Ritacuk/umd-web" \
-      org.opencontainers.image.source="https://github.com/Ritacuk/umd-web" \
+      org.opencontainers.image.url="https://github.com/RiSASic/umd-web" \
+      org.opencontainers.image.source="https://github.com/RiSASic/umd-web" \
       org.opencontainers.image.version="${UMD_VERSION}" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       io.umd.upstream="https://github.com/MoyerZhang-Claude/link-downloader" \

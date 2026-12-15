@@ -51,8 +51,8 @@
 
 ```bash
 mkdir -p umd-web && cd umd-web
-curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/.env.example
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/.env.example
 cp .env.example .env
 ```
 
@@ -106,14 +106,14 @@ docker compose --profile x-browser up -d
 Linux 服务器可叠加 Host 网络覆盖文件：
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.hostnet.yaml
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/compose.hostnet.yaml
 docker compose -f compose.yaml -f compose.hostnet.yaml up -d
 ```
 
 ### 4. 从源码本地构建
 
 ```bash
-git clone https://github.com/Ritacuk/umd-web.git
+git clone https://github.com/RiSASic/umd-web.git
 cd umd-web
 cp .env.example .env
 mkdir -p data downloads runtime

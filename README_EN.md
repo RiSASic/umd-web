@@ -73,6 +73,10 @@ Open `http://<your-server-ip>:8090/` in your browser and complete the **first-ru
 
 To customize the port (`UMD_PORT`, default `8090`) or host directories (`UMD_DATA_DIR`, `UMD_DOWNLOAD_DIR`, `UMD_TMP_DIR`), edit `.env` and run `docker compose up -d`.
 
+### Deploy with an AI Agent
+
+Using **Antigravity, Claude Code, Codex CLI, Cursor, or Windsurf**? Copy the ready-to-use deployment prompt from [docs/AI_AGENT_DEPLOY_PROMPT.md](./docs/AI_AGENT_DEPLOY_PROMPT.md) and let your AI agent handle pre-flight checks, UID 1000 permissions, Docker Compose setup, and health verification safely.
+
 ---
 
 ## Optional Companion Services & Host Networking

@@ -77,6 +77,10 @@ docker compose up -d
 - **首次打开**会进入「初始化管理员」页面，设置你自己的用户名和强密码（至少 8 位，系统会自动拦截 `password` / `12345678` 等弱密码）。
 - 想改端口或路径？编辑 `.env` 里的 `UMD_PORT`、`UMD_DATA_DIR`、`UMD_DOWNLOAD_DIR`、`UMD_TMP_DIR`，然后 `docker compose up -d` 即可。
 
+### 懒人方式：让 AI Agent 帮你一键部署
+
+如果你在用 **Antigravity / Claude Code / Codex CLI / Cursor / Windsurf**，可以直接复制 [docs/AI_AGENT_DEPLOY_PROMPT.md](./docs/AI_AGENT_DEPLOY_PROMPT.md) 里的提示词发给它，AI 会自动完成环境检查、目录权限设置、容器启动和健康检查，且严格遵守「不设弱密码、非特权运行」安全规范。
+
 ---
 
 ## 可选功能与进阶用法

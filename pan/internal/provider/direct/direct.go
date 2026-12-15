@@ -54,6 +54,10 @@ func Encode(rawURL string) (json.RawMessage, string, error) {
 	return data, name, nil
 }
 
+func (r *Resolver) ResolveWithClient(ctx context.Context, raw json.RawMessage, refresh bool, client *http.Client) (*engine.Source, error) {
+	return New(client).Resolve(ctx, raw, refresh)
+}
+
 // Resolve 探测直链的大小、文件名和是否支持分段。
 func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh bool) (*engine.Source, error) {
 	var s Source

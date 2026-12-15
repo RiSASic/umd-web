@@ -1,0 +1,215 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { api, fmtBytes, fmtDur, fmtTime, type HistoryItem } from '../api'
+import { showToast, store, updateSetting } from '../store'
+
+const subTab = ref<'downloads' | 'parses'>('downloads')
+const viewMode = ref<'grid' | 'list'>((store.settings.library_view as 'grid' | 'list') || 'grid')
+const search = ref('')
+const items = ref<HistoryItem[]>([])
+const loading = ref(false)
+const previewItem = ref<HistoryItem | null>(null)
+const previewMeta = ref<any>(null)
+const metaLoading = ref(false)
+const thumbFailed = ref<Record<number, boolean>>({})
+
+async function load() {
+  loading.value = true
+  try {
+    const p = new URLSearchParams({ tab: subTab.value, limit: '200' })
+    if (search.value.trim()) p.set('search', search.value.trim())
+    if (store.sectionFilter) p.set('section', String(store.sectionFilter))
+    const r = await api.get<{ items: HistoryItem[] }>(`/api/history?${p.toString()}`)
+    items.value = r.items || []
+  } catch (e) {
+    showToast((e as Error).message)
+  } finally {
+    loading.value = false
+  }
+}
+
+function toggleView() {
+  viewMode.value = viewMode.value === 'grid' ? 'list' : 'grid'
+  updateSetting({ library_view: viewMode.value })
+}
+
+async function openPreview(it: HistoryItem) {
+  previewItem.value = it
+  previewMeta.value = null
+  metaLoading.value = true
+  try {
+    previewMeta.value = await api.get(`/api/files/${it.id}/meta`)
+  } catch {
+    previewMeta.value = null
+  } finally {
+    metaLoading.value = false
+  }
+}
+
+async function reparse(url: string) {
+  store.tab = 'home'
+  try {
+    await api.post('/api/parse', { text: url })
+  } catch (e) {
+    showToast((e as Error).message)
+  }
+}
+
+async function delItem(it: HistoryItem, withFile = false) {
+  if (withFile && !confirm(`确定永久删除磁盘文件「${it.title}」吗？此操作不可恢复。`)) return
+  try {
+    await api.del(`/api/history/${it.id}?tab=${subTab.value}&with_file=${withFile ? 1 : 0}`)
+    previewItem.value = null
+    await load()
+    showToast('已删除')
+  } catch (e) {
+    showToast((e as Error).message)
+  }
+}
+
+function fileExt(path?: string): string {
+  if (!path) return ''
+  const idx = path.lastIndexOf('.')
+  return idx >= 0 ? path.slice(idx + 1).toLowerCase() : ''
+}
+
+watch([subTab, () => store.sectionFilter], load)
+onMounted(load)
+</script>
+
+<template>
+  <div class="page-wrap">
+    <div class="page-header">
+      <div class="row">
+        <h1 class="page-h1 serif">媒体库</h1>
+        <span v-if="store.sectionFilter" class="tag accent">
+          {{ store.sections.find((s) => s.id === store.sectionFilter)?.name || '分区' }}
+          <button class="btn icon-only" style="width: 18px; height: 18px; margin-left: 4px" @click="store.sectionFilter = null">✕</button>
+        </span>
+      </div>
+      <div class="row">
+        <button class="chip" :class="{ on: subTab === 'downloads' }" @click="subTab = 'downloads'">已下载的文件</button>
+        <button class="chip" :class="{ on: subTab === 'parses' }" @click="subTab = 'parses'">解析记录</button>
+        <button v-if="subTab === 'downloads'" class="btn small" @click="toggleView">
+          {{ viewMode === 'grid' ? '列表视图' : '大封面视图' }}
+        </button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-bottom: 14px">
+      <input
+        v-model="search"
+        class="input"
+        style="flex: 1"
+        placeholder="搜索标题、作者或链接…"
+        @keyup.enter="load"
+      />
+      <button class="btn" @click="load">搜索</button>
+    </div>
+
+    <div v-if="loading" class="empty-box">加载中…</div>
+    <div v-else-if="!items.length" class="empty-box">暂无记录</div>
+
+    <!-- 大封面缩略图网格视图 -->
+    <div v-else-if="subTab === 'downloads' && viewMode === 'grid'" class="lib-grid">
+      <div
+        v-for="it in items"
+        :key="it.id"
+        class="card"
+        style="padding: 0; overflow: hidden; margin-bottom: 0; cursor: pointer"
+        @click="it.exists ? openPreview(it) : null"
+      >
+        <div style="width: 100%; aspect-ratio: 16 / 9; background: var(--subtle); display: flex; align-items: center; justify-content: center; overflow: hidden">
+          <img
+            v-if="it.exists && !thumbFailed[it.id]"
+            :src="`/api/files/${it.id}/thumb`"
+            loading="lazy"
+            style="width: 100%; height: 100%; object-fit: cover; display: block"
+            @error="thumbFailed[it.id] = true"
+          />
+          <span v-else class="hint" style="font-weight: 600">{{ it.platform }}</span>
+        </div>
+        <div style="padding: 12px">
+          <div style="font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+            {{ it.title || it.url }}
+          </div>
+          <div class="row hint" style="margin-top: 5px; font-size: 12px">
+            <span class="tag">{{ it.platform }}</span>
+            <span v-if="it.size">{{ fmtBytes(it.size) }}</span>
+            <span style="margin-left: auto">{{ fmtTime(it.ts) }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 列表视图（与解析记录共用） -->
+    <div v-else>
+      <div v-for="it in items" :key="it.id" class="card">
+        <div class="row spread" style="align-items: flex-start">
+          <div style="flex: 1; min-width: 0">
+            <div style="font-weight: 600; word-break: break-word">{{ it.title || it.url }}</div>
+            <div class="row hint" style="margin-top: 5px">
+              <span class="tag">{{ it.platform }}</span>
+              <span v-if="it.uploader">{{ it.uploader }}</span>
+              <span v-if="it.quality">{{ it.quality }}</span>
+              <span v-if="it.size">{{ fmtBytes(it.size) }}</span>
+              <span>{{ fmtTime(it.ts) }}</span>
+            </div>
+          </div>
+          <div class="row" style="flex-shrink: 0">
+            <button v-if="subTab === 'downloads' && it.exists" class="btn primary small" @click="openPreview(it)">预览 / 下载</button>
+            <button v-if="subTab === 'parses'" class="btn primary small" @click="reparse(it.url)">重新解析</button>
+            <button class="btn small danger" @click="delItem(it, false)">删记录</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 媒体在线播放（HTTP 206 Range）+ ffprobe 元数据 + SHA-256 弹窗 -->
+    <div v-if="previewItem" class="overlay-mask" @click.self="previewItem = null">
+      <div class="modal-card">
+        <div class="row spread" style="margin-bottom: 12px">
+          <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ previewItem.title }}</div>
+          <button class="btn icon-only" @click="previewItem = null">✕</button>
+        </div>
+        <video
+          v-if="['mp4', 'webm', 'mkv', 'mov'].includes(fileExt(previewItem.filepath))"
+          controls
+          playsinline
+          preload="metadata"
+          style="width: 100%; max-height: 55vh; border-radius: 10px; background: #000"
+          :src="`/api/files/${previewItem.id}`"
+        ></video>
+        <audio
+          v-else-if="['m4a', 'mp3', 'opus', 'ogg', 'flac'].includes(fileExt(previewItem.filepath))"
+          controls
+          style="width: 100%"
+          :src="`/api/files/${previewItem.id}`"
+        ></audio>
+        <img
+          v-else-if="['jpg', 'jpeg', 'png', 'webp', 'gif'].includes(fileExt(previewItem.filepath))"
+          :src="`/api/files/${previewItem.id}`"
+          style="width: 100%; max-height: 60vh; object-fit: contain; border-radius: 10px"
+        />
+        <div v-else class="hint" style="padding: 16px 0">该文件格式不支持浏览器直接预览，可点击下方下载到本机。</div>
+
+        <div v-if="metaLoading" class="hint" style="margin-top: 10px">正在读取媒体元数据与 SHA-256…</div>
+        <div v-else-if="previewMeta" style="margin-top: 12px; padding: 10px 12px; background: var(--subtle); border-radius: 10px; font-size: 12.5px">
+          <div class="row" style="margin-bottom: 4px">
+            <span v-if="previewMeta.width">{{ previewMeta.width }}×{{ previewMeta.height }}</span>
+            <span v-if="previewMeta.vcodec">· {{ previewMeta.vcodec }}/{{ previewMeta.acodec || '-' }}</span>
+            <span v-if="previewMeta.duration">· {{ fmtDur(previewMeta.duration) }}</span>
+            <span>· {{ fmtBytes(previewMeta.size) }}</span>
+          </div>
+          <div class="hint mono" style="word-break: break-all">SHA-256: {{ previewMeta.sha256 }}</div>
+        </div>
+
+        <div class="hint mono" style="margin-top: 8px; word-break: break-all">{{ previewItem.filepath }}</div>
+        <div class="row" style="margin-top: 14px">
+          <a class="btn primary" :href="`/api/files/${previewItem.id}?download=1`">下载到本机</a>
+          <button class="btn danger" @click="delItem(previewItem, true)">删除磁盘文件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

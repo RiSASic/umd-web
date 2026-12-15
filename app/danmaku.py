@@ -222,6 +222,8 @@ def _work_dir(out_path):
     放在同一个盘上，最后改名也是瞬间完成。输出目录里建不了（没有权限）时退回系统临时目录。
     顺便清掉以前留下的（软件在生成过程中被强行结束时来不及删）。"""
     folder = os.path.dirname(os.path.abspath(out_path))
+    if os.environ.get("TMPDIR") == "/work":
+        return tempfile.mkdtemp(prefix=_TMP_PREFIX, dir="/work")
     try:
         for name in os.listdir(folder):
             old = os.path.join(folder, name)
@@ -265,13 +267,14 @@ def burn(ffmpeg, video, ass_file, out_path, fps=60, duration=None, on_progress=N
         # ass 滤镜对路径里的盘符冒号、方括号等很敏感：复制成简单文件名，并在临时目录里运行
         shutil.copyfile(ass_file, os.path.join(work, 'dm.ass'))
         tmp_out = os.path.join(work, 'out.mp4')
-        has_cover = _has_cover(os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe'), os.path.abspath(video))
+        _ffprobe = os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe' if os.name == 'nt' else 'ffprobe')
+        has_cover = _has_cover(_ffprobe, os.path.abspath(video))
         # 弹幕只画到主画面上；原视频里嵌的封面（attached_pic）原样带过去，资源管理器里照样显示封面
         maps = ['-map', '0:v:0', '-map', '0:a?'] + (
             ['-map', '0:v:1', '-c:v:1', 'copy', '-disposition:v:1', 'attached_pic'] if has_cover else [])
         cmd = [ffmpeg, '-hide_banner', '-v', 'error', '-y', '-i', os.path.abspath(video), *maps,
                '-filter:v:0', f'fps={fps},ass=dm.ass',
-               *_encoder_args(os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe'), os.path.abspath(video), fps),
+               *_encoder_args(_ffprobe, os.path.abspath(video), fps),
                '-c:a', 'copy', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', tmp_out]
         proc = subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=_NO_WINDOW | _LOW_PRIORITY, text=True, encoding='utf-8', errors='replace')

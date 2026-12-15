@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 
 from . import bilibili, clip, collection, core_update, danmaku, explain, fastdl, fragfix, login_check, runtime_update, secure_store
-from .config import DATA, FILENAME_TEMPLATES, ROOT, ffmpeg_dir
+from .config import DATA, FILENAME_TEMPLATES, ROOT, ffmpeg_bin, ffmpeg_dir
 
 # yt-dlp 首次导入较慢（冷启动可达数秒），延迟到第一次使用或后台预加载时再导入，让窗口先显示出来
 _yt = None
@@ -454,7 +454,10 @@ def _file_retry_sleep(n):
     return _FILE_RETRY_WAIT[min(n, len(_FILE_RETRY_WAIT) - 1)]
 
 
-def base_options(settings, logger):
+OUTBOUND_POLICY_FN = None
+
+
+def base_options(settings, logger, url=None):
     opts = {
         'quiet': True,
         'no_warnings': False,
@@ -480,7 +483,13 @@ def base_options(settings, logger):
         # yt-dlp 的片段下载只在 PATH 里找 ffmpeg（不认 ffmpeg_location），把自带的加到本进程 PATH 前面
         if ff not in os.environ.get('PATH', '').split(os.pathsep):
             os.environ['PATH'] = ff + os.pathsep + os.environ.get('PATH', '')
-    if settings.proxy.strip():
+    if OUTBOUND_POLICY_FN is not None and url:
+        pol = OUTBOUND_POLICY_FN(url, settings.proxy.strip()) or {}
+        if pol.get('proxy'):
+            opts['proxy'] = pol['proxy']
+        if pol.get('source_ip'):
+            opts['source_address'] = pol['source_ip']
+    elif settings.proxy.strip():
         opts['proxy'] = settings.proxy.strip()
     if settings.cookie_mode == 'browser' and settings.cookie_browser:
         # 不把 cookiesfrombrowser 交给 yt-dlp：那样每创建一个 YoutubeDL（解析、下载、字幕、过期重试各一个）
@@ -1461,7 +1470,11 @@ class Parser:
                 self._run(url, on_result, fail, on_expand, probe, on_status, extra, wanted)
             except Exception as e:  # noqa: BLE001 - 没料到的错误也要告诉用户，不能让卡片一直停在「正在解析」
                 fail(url, *friendly_error(e, url))
-        (self.slow if slow else self.pool).submit(run)
+        pool = self.slow if slow else self.pool
+        if hasattr(self, "traffic"):
+            pool.submit(self.traffic.parse, run)
+        else:
+            pool.submit(run)
 
     def _run(self, url, on_result, on_error, on_expand, probe=True, on_status=None, extra=None, wanted=None):
         settings = self.get_settings()
@@ -1471,7 +1484,7 @@ class Parser:
             return
         ensure_js_runtime(url, settings, (lambda text: on_status(url, text)) if on_status else None, self.log)
         site_cookies_fresh(url, self.log)       # 用内置浏览器登录过这个网站：Cookie 有一阵没读了就先刷新
-        opts = base_options(settings, logger)
+        opts = base_options(settings, logger, url=url)
         opts['extract_flat'] = 'in_playlist'
         opts['writesubtitles'] = True      # 只取字幕/弹幕列表，不会下载
         if extra.get('headers'):
@@ -1923,7 +1936,7 @@ class DownloadManager:
         with self._lock:
             while True:
                 # 录直播的马上开始、不占名额：等别的下完再录就错过了，而它一录可能好几个小时，别的也不能干等着
-                task = next((t for t in self.tasks if t.status == QUEUED and (t.live or self._running < limit)), None)
+                task = max((t for t in self.tasks if t.status == QUEUED and (t.live or self._running < limit)), key=lambda t: getattr(t,"priority",0), default=None)
                 if not task:
                     break
                 task.status = RUNNING
@@ -1936,7 +1949,10 @@ class DownloadManager:
 
     def _worker(self, task):
         try:
-            self._download(task)
+            if hasattr(self, "traffic"):
+                self.traffic.video(self, task)
+            else:
+                self._download(task)
         finally:
             with self._lock:
                 self._running -= task._slot
@@ -1961,7 +1977,7 @@ class DownloadManager:
 
     def _build_opts(self, task, logger):
         s = self.get_settings()
-        opts = base_options(s, logger)
+        opts = base_options(s, logger, url=task.video.url)
         os.makedirs(task.out_dir, exist_ok=True)
         opts.update({
             'format': task.option.format,
@@ -2010,6 +2026,14 @@ class DownloadManager:
             opts['postprocessors'] = pps
         if task.option.convert and task.option.kind == 'audio':
             opts['final_ext'] = task.option.convert
+        if hasattr(self, "traffic"):
+            cfg = self.traffic.cfg
+            if getattr(task,"stage_dir","") and not task.live:
+                opts["paths"] = {"home":task.out_dir,"temp":task.stage_dir}
+                opts["outtmpl"]["default"] = os.path.relpath(opts["outtmpl"]["default"],task.out_dir)
+            opts.update(retries=cfg.retries,fragment_retries=cfg.retries,
+                        concurrent_fragment_downloads=min(s.fragment_threads,s.connections))
+            opts["retry_sleep_functions"].update(http=lambda _: cfg.delay,fragment=lambda _: cfg.delay)
         return opts
 
     @staticmethod
@@ -2062,7 +2086,9 @@ class DownloadManager:
             task._frag.next_round()      # 上一轮一直下不下来的分片，这一轮再不行就跳过（见 fragfix.py）
             try:
                 with new_ydl(self._build_opts(task, logger)) as ydl:
-                    task._expected_name = ydl.prepare_filename(info)
+                    if hasattr(self, "traffic"):
+                        self.traffic.attach(ydl,task)
+                    task._expected_name = ydl.prepare_filename(info, "temp" if getattr(task,"stage_dir","") and not task.live else "")
                     first_name = first_name or task._expected_name
                     if task._covers is None:
                         task._covers = self._cover_files(task)
@@ -2185,6 +2211,8 @@ class DownloadManager:
         t0 = time.monotonic()
         try:
             with new_ydl(base_options(s, logger)) as ydl:
+                if hasattr(self,"traffic"):
+                    self.traffic.attach(ydl,task)
                 paths, target = gallery_paths(ydl, info, task.video.title, self._outtmpl(task, s), jobs)
                 task._expected_name = target
                 for job, path in zip(jobs, paths):
@@ -2225,7 +2253,7 @@ class DownloadManager:
 
                 report(force=True)
                 if pending:
-                    with ThreadPoolExecutor(max_workers=self.GALLERY_WORKERS, thread_name_prefix=f'gal-{task.id}') as pool:
+                    with ThreadPoolExecutor(max_workers=min(self.GALLERY_WORKERS,s.connections), thread_name_prefix=f'gal-{task.id}') as pool:
                         futures = [pool.submit(one, job, path) for job, path in pending]
                         for fut in futures:
                             try:
@@ -2281,7 +2309,7 @@ class DownloadManager:
         url = old['webpage_url']
         settings = self.get_settings()
         ensure_js_runtime(url, settings, None, self.log)
-        opts = base_options(settings, logger)
+        opts = base_options(settings, logger, url=url)
         opts['writesubtitles'] = True      # 和解析时一样把字幕 / 弹幕列表也取回来（不会下载）
 
         def again(text):
@@ -2328,7 +2356,7 @@ class DownloadManager:
         task.status, task.stage = MERGING, '下载字幕/弹幕'
         self.on_update(task)
         base = os.path.splitext(task.filepath)[0]
-        opts = base_options(s, logger)
+        opts = base_options(s, logger, url=task.video.url)
         opts.update({
             'skip_download': True, 'writesubtitles': True, 'writeautomaticsub': bool(autos),
             'subtitleslangs': human + autos + (['danmaku'] if want_dm else []),
@@ -2373,7 +2401,7 @@ class DownloadManager:
         """把下载好的字幕放进视频文件（不重新编码），放好后删掉单独的字幕文件；失败时字幕文件原样留着。
         第一条（中文优先，见 pick_subtitles）设为默认，播放器打开就显示。"""
         from .proc_job import run_ffmpeg
-        ff = os.path.join(ffmpeg_dir() or '', 'ffmpeg.exe')
+        ff = ffmpeg_bin()
         videos = [p for p in dict.fromkeys((task.filepath, task.burned_path)) if p and os.path.isfile(p)]
         bases = [os.path.splitext(p)[0] for p in videos]
         files = []                      # 字幕文件和其中一个视频同名（只留弹幕版时已经改成和弹幕版同名）
@@ -2432,7 +2460,7 @@ class DownloadManager:
         self.on_update(task)
         t0 = time.monotonic()
         try:
-            w, h, size, task.note = gif.make(os.path.join(ffmpeg_dir() or '', 'ffmpeg.exe'), src, out, task.option.limit,
+            w, h, size, task.note = gif.make(ffmpeg_bin(), src, out, task.option.limit,
                                              should_stop=lambda: bool(task._stop))
         except InterruptedError:
             if task._stop == 'cancel':
@@ -2453,7 +2481,7 @@ class DownloadManager:
             task.burned_path = out
             task.extras.append('burned')
             return
-        ff = os.path.join(ffmpeg_dir() or '', 'ffmpeg.exe')
+        ff = ffmpeg_bin()
         if not os.path.isfile(ff):
             return
         fps = s.danmaku_fps if s.danmaku_fps in (60, 120) else 60

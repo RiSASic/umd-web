@@ -60,7 +60,7 @@ def _snapshot(tasks):
             'video': {'url': v.url, 'info': slim[1], 'title': v.title, 'platform': v.platform,
                       'duration': v.duration, 'uploader': v.uploader, 'locked': v.locked},
             'option': asdict(t.option),
-            'out_dir': t.out_dir, 'save_cover': t.save_cover, 'save_subs': t.save_subs,
+            'stage_dir': getattr(t,'stage_dir',''), 'priority': getattr(t,'priority',0), 'out_dir': t.out_dir, 'save_cover': t.save_cover, 'save_subs': t.save_subs,
             'save_danmaku': t.save_danmaku, 'overwrite': t.overwrite, 'section': t.section, 'precise': t.precise,
             'pick': list(t.pick) if t.pick else None,
             'progress': t.progress, 'downloaded': t.downloaded, 'total': t.total,
@@ -159,6 +159,8 @@ def load():
             option = core.QualityOption(**opt)
             video.options = [option]
             t = core.DownloadTask(video, option, it['out_dir'], save_cover=it.get('save_cover', False))
+            t.stage_dir = it.get('stage_dir','')
+            t.priority = it.get('priority',0)
             t.save_subs = it.get('save_subs', True)
             t.save_danmaku = it.get('save_danmaku', True)
             t.overwrite = it.get('overwrite', False)

@@ -1,110 +1,167 @@
-# 链接解析下载器
+# UMD-Web（link-downloader Docker Web 版）
 
-把分享链接粘贴进来，就能下载里面的视频、图片和文件。抖音、B站、YouTube、X 等上千个网站，百度、夸克等网盘，还有磁力链接、Telegram 都行。
+[English](./README_EN.md) | **简体中文**
 
-免费、开源，有 Windows 电脑版和安卓版。使用前请先看 [使用条款与免责声明](#使用条款与免责声明)。
+把好用的一站式媒体与网盘下载器搬进 Linux 服务器 / NAS 的浏览器里：电脑和手机打开网页就能粘贴链接、选画质、看进度、在线播视频，不再依赖桌面端。
 
-**[下载最新版](https://github.com/MoyerZhang-Claude/link-downloader/releases/latest)** · [新手帮助](使用文档/新手帮助.md) · [功能说明](使用文档/功能说明.md) · QQ 交流群 **1139904997**
+> **上游致谢与版本说明**
+> 本项目基于开源项目 [**MoyerZhang-Claude/link-downloader**](https://github.com/MoyerZhang-Claude/link-downloader) 进行 Linux Docker 化与 Web 端移植，保留完整上游 Git 历史与 **GPL-3.0** 开源许可证。
+> - **UMD-Web 版本**：`v0.1.0`
+> - **上游基线版本**：`link-downloader v2.8.1`（commit `55027f1`）
 
-![电脑版界面](界面设计/电脑版界面预览.png)
+---
 
-电脑版：首页、一次解析很多条链接、清晰度列表、深色和纯黑模式、网站登录、解析内核更新
+## 它能干什么？
 
-![安卓版界面](界面设计/安卓版界面预览.png)
+简单说，就是把「找工具下视频 + 找客户端下网盘 + 下 Telegram 频道文件 + 管限速和目录」合成了一个自托管网页应用：
 
-安卓版：一次解析很多条链接、清晰度列表、深色模式、设置
+- **视频 / 图文 / 直播解析下载**：复用上游 Python + `yt-dlp` + FFmpeg + Deno 核心，支持 B 站（含电视端/网页端扫码登录、合集选集、弹幕）、YouTube、抖音、X/Twitter 等主流站点。
+- **网盘 + BT / 磁力引擎**：内置上游 Go `pan-engine`，支持百度网盘、夸克、123 云盘、Mega、PikPak 扫码/账号登录与直链下载，以及 BT 种子 / 磁力链接下载。
+- **Telegram 多方式支持**：
+  - 公开频道免登录浏览与下载（`t.me/s/<频道>`）；
+  - 导入 Windows `tdata` 或原生 MTProto 扫码/手机号登录（AES-256-GCM 本地加密保存）；
+  - 可选独立 **官方 Telegram Desktop 容器**（内网 noVNC 接力，仅需浏览器即可操作）；
+  - 支持通过环境变量注入个人 `api_id` / `api_hash` 启用 Go 引擎 Telegram 下载。
+- **像 qBittorrent 一样的下载控制**：全局限速、普通/备用双档位、按星期/跨午夜定时切速、单任务限速、并发数控制、磁盘剩余空间保护、未完成暂存目录分离、按平台独立代理与 Linux 多网卡出口绑定。
+- **桌面 + 手机自适应界面**：还原上游清爽设计，支持深色 / 浅色 / OLED 纯黑主题、媒体库封面网格预览、HTTP 206 在线播放视频、SHA-256 校验。
+- **安全与可维护性**：
+  - 首次打开网页强制初始化管理员账号（拒绝弱口令），PBKDF2-HMAC-SHA256 哈希 + CSRF 校验 + 登录限流；
+  - Cookie、代理密码、Telegram Session 等敏感数据全部使用 AES-256-GCM 加密落盘；
+  - 容器以非特权用户（UID `1000`）运行，内置健康检查与 SQLite 在线热备 / 恢复 / 回滚脚本。
 
-（截图是前几个版本的，现在多了 Telegram、PikPak 等分区。）
+---
 
-## 下载
+## 界面预览
 
-打开 [发布页](https://github.com/MoyerZhang-Claude/link-downloader/releases/latest)，在最下面的 Assets 里选一个文件（x.x.x 是版本号；里面的「Source code」是源代码，不用下）：
+| 桌面端（1440×900） | 移动端（390×844） |
+| :---: | :---: |
+| ![桌面端主界面](docs/screenshots/desktop-home.png) | ![移动端主界面](docs/screenshots/mobile-home.png) |
 
-| 你用的是 | 下载这个 | 怎么装 |
-| --- | --- | --- |
-| Windows 10 / 11 电脑（推荐） | `LinkDownloader-x.x.x-windows-setup.exe` | 双击安装，不需要管理员权限。装好后从桌面或开始菜单打开「链接解析下载器」 |
-| Windows 电脑，不想安装 | `LinkDownloader-x.x.x-windows.zip` | **解压整个文件夹**，双击里面的 `LinkDownloader.exe` |
-| 安卓手机（安卓 10 或更新，近几年的都行；纯血鸿蒙装不了） | `LinkDownloader-x.x.x-android.apk` | 下好以后点开安装。第一次会提示不允许安装未知应用：点「设置」，打开允许，再返回接着装 |
+| 下载与流量设置 | 首次安全初始化 |
+| :---: | :---: |
+| ![下载与限速设置](docs/screenshots/desktop-settings.png) | ![管理员初始化](docs/screenshots/first-run-setup.png) |
 
-- **升级**：有新版本时软件里会提示，点一下就能下载安装。安装包直接装在旧版上面就行；免安装版解压成一个新的文件夹来用。设置、登录、历史记录都还在。
-- **GitHub 下载慢、下不动**：发布页的更新说明开头有镜像下载地址，软件的更新窗口里也有「用镜像下载」。
+---
 
-## 三步上手
+## 30 秒快速开始（Docker Compose）
 
-1. **复制链接**：打开想下载的那个视频或文件，点「分享 → 复制链接」；在电脑的浏览器里，直接复制地址栏的网址也行。要的是**那一个视频**的链接，网站首页的不行。复制到的是一整段话也没关系，软件会自己找出里面的链接。
-2. **粘贴**：电脑版粘贴到首页的输入框，按 Enter；手机版点输入框右下角的圆按钮（剪贴板图标）。手机上也可以不复制，点「分享」，直接选「链接解析下载器」（有的手机上写的是「解析下载」）。
-3. **下载**：几秒后出来一张卡片（这一步叫「解析」）。视频选好清晰度，网盘和种子勾选要的文件，点「下载」。下好的文件在「下载」文件夹里的「链接解析下载器」，手机上的图片在相册里。
+支持 **Linux AMD64** 和 **Linux ARM64**（树莓派、ARM 服务器、飞牛/群晖/威联通 NAS 等）。
 
-一次可以粘贴很多条，视频、网盘混在一起也行。没下完就关掉软件的，下次打开可以接着下（手机上的视频不行，要重新下）。
+### 1. 准备目录并下载配置文件
 
-## 支持哪些网站和网盘
+```bash
+mkdir -p umd-web && cd umd-web
+curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/.env.example
+cp .env.example .env
+```
 
-| 类型 | 支持 | 要登录吗 |
-| --- | --- | --- |
-| 视频 | 抖音、快手、微信视频号、B站、YouTube、X（推特）、TikTok、小红书、Instagram、微博等上千个网站 | 大多不用。B站 4K 等画质要登录大会员账号；视频号要登录一次腾讯元宝，借它的网页来解析（[怎么做](使用文档/新手帮助.md#微信视频号)） |
-| 图文帖 | 抖音图文、小红书笔记、X 多图推文、Instagram 图片帖 | 大多不用 |
-| 网盘分享 | 百度网盘、夸克网盘、123云盘、Mega、PikPak | 百度、夸克、123 要扫码登录；Mega 不用；PikPak 的图片、音频、两分钟以内的视频不用，别的要 |
-| 磁力链接、种子 | `magnet:` 开头的链接、`.torrent` 文件 | 不用 |
-| Telegram | 公开频道、你加入的私有频道和群组、机器人发给你的、收藏夹 | 要 |
-| 其它网站 | 把播放视频的那一页的网址粘贴进来，软件自己从网页里找视频 | 大多不用，有的网站要 |
+### 2. 创建数据目录并设置权限（UID 1000）
 
-- YouTube、X、TikTok、Instagram、Telegram、Mega、PikPak 在国内要开代理（VPN）才能用。
-- **下不了的**：加了版权保护（DRM）的内容，比如 Netflix、爱奇艺、腾讯视频、优酷的会员片；还有你的账号本来就看不了的内容。
+容器默认以非特权用户 `umd`（UID `1000`）运行，先建好目录避免权限报错：
 
-除了下载整个视频，还能只下其中一段、只要音频、一次下整个合集，顺便存下字幕和封面；B站的弹幕、B站和 YouTube 的评论区也能存，电脑版还能录直播。每个功能怎么用，见 [功能说明](使用文档/功能说明.md)。
+```bash
+mkdir -p data downloads runtime
+sudo chown -R 1000:1000 data downloads runtime
+```
 
-## 常见问题
+> 如果你的宿主机当前用户本身就是 UID `1000`（查看命令 `id -u`），则不需要执行 `sudo chown`。
 
-**解析失败怎么办？** 看卡片上的红字和下面那一行，写着原因和做法，旁边一般就有按钮。[对着红字找做法 →](使用文档/新手帮助.md#解析失败怎么办)
+### 3. 启动服务
 
-**提示「连不上 YouTube / X」？** 国外的网站要先打开代理软件的「系统代理」（手机打开 VPN），再点「重试」。只在浏览器里装代理插件不行。[详细 →](使用文档/新手帮助.md#提示连不上-youtube--x网络连接失败)
+```bash
+docker compose up -d
+```
 
-**明明登录过，为什么还说要登录？** 浏览器、手机 App 里登录过不算，要在本软件里登录一次：点卡片上的「去登录」。[详细 →](使用文档/新手帮助.md#登录过了为什么还说要登录怎么知道登录成功没有)
+等待几秒后，浏览器访问 `http://<你的服务器IP>:8090/`：
+- **首次打开**会进入「初始化管理员」页面，设置你自己的用户名和强密码（至少 8 位，系统会自动拦截 `password` / `12345678` 等弱密码）。
+- 想改端口或路径？编辑 `.env` 里的 `UMD_PORT`、`UMD_DATA_DIR`、`UMD_DOWNLOAD_DIR`、`UMD_TMP_DIR`，然后 `docker compose up -d` 即可。
 
-**安卓版装不上？** 提示「缺乏开发者证书」「没有签名文件」「软件包似乎无效」，多半是安装包下载坏了：删掉它，换成手机自带的浏览器再下一次。提示「未验证」，确认是从上面的发布页或软件里的镜像下载的，选继续安装就行。[详细 →](使用文档/新手帮助.md#安卓版装不上--提示缺乏开发者证书软件包似乎无效未验证)
+---
 
-**Windows 提示「已保护你的电脑」？** 因为软件没有买代码签名证书。点「更多信息 → 仍要运行」。[详细 →](使用文档/新手帮助.md#windows-提示已保护你的电脑-杀毒软件拦截--打开就闪退)
+## 可选功能与进阶用法
 
-别的问题先翻 [新手帮助](使用文档/新手帮助.md)。软件里也有，还能搜索：电脑版点左下角头像 →「新手帮助」，手机版 设置 →「新手帮助」。
+### 1. 启用官方 Telegram Desktop 容器（仅 AMD64）
 
-## 反馈和交流
+默认 `docker compose up -d` 只启动轻量主服务 `umd-web`。如果需要内嵌官方 Telegram Desktop 客户端，加一个 profile 即可：
 
-- QQ 交流群：**1139904997**
-- GitHub：[提交问题（Issue）](https://github.com/MoyerZhang-Claude/link-downloader/issues)
+```bash
+docker compose --profile tg-desktop up -d
+```
 
-请带上软件版本（设置 → 关于）、出问题的链接和卡片上的红字。电脑版最好再带上日志：左下角头像 →「查看日志」→「复制全部」，里面的登录信息已经打码。
+> 说明：官方 Telegram Desktop Linux 二进制仅提供 `linux/amd64`，因此该可选服务不支持 ARM64；容器默认隔离在 Docker 内部网桥，不向宿主机暴露 VNC 端口，必须登录 UMD-Web 后通过受鉴权的反代访问。
 
-## 支持的平台
+### 2. 启用独立 X / Twitter 登录辅助浏览器
 
-只有 Windows 和安卓版，没有苹果（macOS、iOS）和 Linux 版，也不打算做；给这些平台做适配的代码（PR）不会合并（[为什么](使用文档/开发说明.md#平台支持说明)）。需要的话，欢迎按 GPL-3.0 许可证复制一份（Fork）自己做。
+```bash
+docker compose --profile x-browser up -d
+```
 
-想自己编译、改代码，看 [开发说明](使用文档/开发说明.md)。
+### 3. 需要绑定宿主机物理网卡，或 Docker 网桥连不上 Telegram？
 
-## 使用条款与免责声明
+Linux 服务器可叠加 Host 网络覆盖文件：
 
-- **用途范围**：本项目主要用于技术研究、学习与个人备份。用户仅可处理其本人依法享有合法权利或已取得权利人明确授权的内容。
-- **禁止侵权**：严禁利用本工具下载、复制、保存、传播或以其他方式使用侵犯他人著作权、商标权、隐私权、个人信息权益或其他合法权益的内容。
-- **用户责任**：用户应自行确认内容来源、授权范围、相关平台规则及适用法律，并对自己的使用行为依法承担相应责任。本工具不授予用户任何第三方内容的下载、复制、传播或使用权。
-- **免责声明**：本软件按“现状”提供，不保证解析结果、下载内容或相关服务持续可用、准确或适用于特定目的。任何免责声明均不排除适用法律规定不得排除的责任。
-- **许可证说明**：本项目代码目前采用 GPL-3.0。代码的使用、修改和再分发权限以仓库根目录的 [LICENSE](LICENSE) 为准；本声明不改变 GPL-3.0 已授予的权利。
+```bash
+curl -fsSLO https://raw.githubusercontent.com/Ritacuk/umd-web/main/compose.hostnet.yaml
+docker compose -f compose.yaml -f compose.hostnet.yaml up -d
+```
 
-## 权利人联系
+### 4. 从源码本地构建
 
-如果您认为本仓库中的任何内容侵犯了您的合法权益，请发送邮件至 **[sen532231@gmail.com](mailto:sen532231@gmail.com)**。请尽可能在邮件中说明涉嫌侵权的具体内容、权利依据及有效联系方式，以便核实处理。
+```bash
+git clone https://github.com/Ritacuk/umd-web.git
+cd umd-web
+cp .env.example .env
+mkdir -p data downloads runtime
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
 
-## 图标与致谢
+---
 
-- 这个软件的代码几乎都由 [Claude](https://claude.ai) 编写。图标「星芒落点」和界面风格是向 Claude 致敬的原创设计，不是 Anthropic 的官方作品，本项目与 Anthropic 没有官方关系。
-- 视频解析来自 [yt-dlp](https://github.com/yt-dlp/yt-dlp)，网盘部分来自同一作者的 [PanDL 网盘下载器](https://github.com/MoyerZhang-Claude/cloud-drive-link-parsing)。
-- 各平台的 logo 是各自的商标，只用来标识对应的分区。
+## 备份、恢复、升级与回滚
 
-## 许可证
+项目 `scripts/` 目录自带运维脚本（自动读取 `.env` 中的路径与端口）：
 
-本项目以 [GNU 通用公共许可证 第 3 版（GPL-3.0）](LICENSE) 开源，Copyright (C) 2026 MoyerZhang-Claude。
+- **在线热备**（可在服务运行时执行，使用 SQLite 在线备份接口，默认只备份配置/数据库/加密凭据，加 `--with-media` 可连同下载文件一起打包）：
+  ```bash
+  ./scripts/backup.sh
+  ```
+- **一致性恢复**（自动校验 SQLite 完整性、停容器、清理残留 `-wal/-shm`、恢复权限并重启）：
+  ```bash
+  ./scripts/restore.sh ./data/backups/umd-web-backup-YYYYMMDD-HHMMSS.tar.gz
+  ```
+- **安全升级**（升级前自动备份，并把旧镜像打上 `umd-web:rollback` 标签）：
+  ```bash
+  # 先在 .env 中把 UMD_IMAGE 改成新版本号，然后执行：
+  ./scripts/upgrade.sh
+  ```
+- **一键回滚**：
+  ```bash
+  ./scripts/rollback.sh
+  # 如需同时回滚数据库，传入对应备份包：
+  ./scripts/rollback.sh umd-web:rollback ./data/backups/umd-web-backup-YYYYMMDD-HHMMSS.tar.gz
+  ```
 
-- 可以自由使用、修改、再分发，也可以收费分发；
-- **分发修改过的版本（包括换个名字、加个界面重新发布）时，必须同样以 GPL-3.0 公开完整源代码**，并保留原作者署名和本许可证；
-- 本软件不附带任何担保。
+---
 
-用到的第三方组件各自遵循自己的许可证：yt-dlp（Unlicense）、PySide6 / Qt（LGPL-3.0）、anacrolix/torrent（MPL-2.0）、
-FFmpeg（LGPL / GPL）、Chaquopy（MIT）等。
+## 常见问题（FAQ）
+
+更多排查细节请查看 [docs/FAQ.md](./docs/FAQ.md)，这里列出最常见的 4 个问题：
+
+1. **为什么 Telegram 有些功能需要自己填 `api_id` / `api_hash`？**
+   上游闭源构建时的私有 API 凭据不会也不应该公开进仓库。你可以免费在 [my.telegram.org](https://my.telegram.org) 申请自己的 `api_id`/`api_hash` 填进 `.env`，或者直接使用公开频道免登录解析 / `tdata` 导入 / 可选官方 Telegram Desktop 容器。
+2. **反代到 HTTPS 后登录状态留不住怎么办？**
+   把 `.env` 里的 `UMD_COOKIE_SECURE=1` 打开并重启容器，反代需透传 `Host`、`X-Forwarded-Proto` 且对 `/api/events` 关闭缓冲（Nginx 加 `proxy_buffering off;`）。
+3. **如何授权其他磁盘/NAS 文件夹作为下载目录？**
+   在 `compose.yaml` 的 `volumes` 下多挂一行，例如 `- /srv/media:/downloads/media`，无需额外配置，Web 端「设置 → 下载与网络 → 服务器下载目录」会自动识别并受安全边界保护。
+4. **公网部署安全吗？**
+   默认强制首次初始化强密码，所有敏感配置 AES-256-GCM 加密存储；但仍然强烈建议配合 HTTPS 反代（Caddy / Nginx / Traefik）或 WireGuard / Tailscale 访问，避免明文 HTTP 暴露在公网。
+
+---
+
+## 更新日志与许可证
+
+- 更新日志：[CHANGELOG.md](./CHANGELOG.md)
+- 第三方组件许可证：[THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)
+- 本项目遵循 **GNU General Public License v3.0 (GPL-3.0)**，详见 [LICENSE](./LICENSE)。
+- 原始桌面端与安卓端项目版权归上游作者 [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) 及贡献者所有。请遵守相关平台服务条款与当地法律法规，仅用于合法的个人学习与备份用途。

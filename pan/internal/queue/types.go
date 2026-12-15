@@ -64,6 +64,8 @@ type EventSink interface {
 
 // Task 是保存到磁盘的任务数据。
 type Task struct {
+	Priority    int             `json:"priority"`
+	Stage       string          `json:"stageDir,omitempty"`
 	ID          string          `json:"id"`
 	Provider    string          `json:"provider"`
 	Source      json.RawMessage `json:"source"`
@@ -89,6 +91,7 @@ type Task struct {
 
 // TaskView 是给界面显示的任务信息。
 type TaskView struct {
+	Priority   int    `json:"priority"`
 	ID         string `json:"id"`
 	Provider   string `json:"provider"`
 	Name       string `json:"name"`

@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1.7
+
+# Optional standalone service: Official Telegram Desktop Linux + Xvfb + Openbox + x11vnc + noVNC
+# Note: Official Telegram Desktop Linux binary is published for linux/amd64 only.
+FROM debian:bookworm-slim
+
+ARG APT_MIRROR=""
+
+LABEL org.opencontainers.image.title="UMD-Web Telegram Desktop Relay" \
+      org.opencontainers.image.description="Optional isolated Official Telegram Desktop noVNC relay for UMD-Web" \
+      org.opencontainers.image.source="https://github.com/Ritacuk/umd-web" \
+      org.opencontainers.image.licenses="GPL-3.0-only"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DISPLAY=:99 \
+    HOME=/config \
+    XDG_DATA_HOME=/config \
+    XDG_CONFIG_HOME=/config/.config \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN if [ -n "$APT_MIRROR" ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources 2>/dev/null || true; \
+    fi \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl xz-utils \
+        xvfb openbox x11vnc novnc websockify \
+        fonts-noto-cjk libglib2.0-0 libgl1 libegl1 libxkbcommon-x11-0 \
+        libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+        libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 \
+        libdbus-1-3 libfontconfig1 libfreetype6 libxi6 libxrender1 \
+        libgtk-3-0 dbus-x11 \
+    && dbus-uuidgen > /etc/machine-id \
+    && rm -rf /var/lib/apt/lists/*
+
+# Download Official Telegram Desktop Linux binary (amd64)
+RUN arch="$(dpkg --print-architecture)" \
+    && if [ "$arch" != "amd64" ]; then \
+        echo "Official Telegram Desktop Linux binary only supports amd64 (got: $arch)" >&2; \
+        exit 1; \
+    fi \
+    && mkdir -p /opt/telegram \
+    && curl -fsSL "https://telegram.org/dl/desktop/linux" -o /tmp/tsetup.tar.xz \
+    && tar -xf /tmp/tsetup.tar.xz -C /opt/telegram --strip-components=1 \
+    && rm -f /tmp/tsetup.tar.xz \
+    && chmod +x /opt/telegram/Telegram
+
+RUN printf '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=vnc.html?autoconnect=true&resize=scale&path=tg-desktop/websockify"></head><body style="background:#111;color:#ddd;font-family:sans-serif;text-align:center;padding-top:40px">Connecting to Official Telegram Desktop...</body></html>\n' > /usr/share/novnc/index.html
+
+COPY scripts/tg-desktop-entrypoint.sh /usr/local/bin/tg-desktop-entrypoint.sh
+RUN chmod +x /usr/local/bin/tg-desktop-entrypoint.sh \
+    && useradd -u 1000 -m -d /config -s /usr/sbin/nologin tguser \
+    && mkdir -p /config /config/Downloads \
+    && chown -R tguser:tguser /config
+
+USER tguser
+EXPOSE 6080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fs http://127.0.0.1:6080/ >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/tg-desktop-entrypoint.sh"]

@@ -1,0 +1,120 @@
+name: umd-web
+
+services:
+  umd-web:
+    image: ${UMD_IMAGE:-ghcr.io/ritacuk/umd-web:0.1.0}
+    container_name: umd-web
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${UMD_BIND_HOST:-0.0.0.0}:${UMD_PORT:-8090}:${UMD_PORT:-8090}"
+    environment:
+      - TZ=${TZ:-UTC}
+      - UMD_PORT=${UMD_PORT:-8090}
+      - TMPDIR=/work
+      - TEMP=/work
+      - TMP=/work
+      - UMD_DATA_DIR=/data
+      - UMD_DOWNLOAD_DIR=/downloads
+      - UMD_ALLOWED_DOWNLOAD_ROOTS=${UMD_ALLOWED_DOWNLOAD_ROOTS:-/downloads,/data/downloads}
+      - UMD_COOKIE_SECURE=${UMD_COOKIE_SECURE:-0}
+      - UMD_SESSION_TTL_HOURS=${UMD_SESSION_TTL_HOURS:-168}
+      # Leave UMD_ADMIN_PASSWORD empty to complete secure admin initialization in the Web UI on first visit.
+      - UMD_ADMIN_USERNAME=${UMD_ADMIN_USERNAME:-}
+      - UMD_ADMIN_PASSWORD=${UMD_ADMIN_PASSWORD:-}
+      - UMD_MASTER_KEY=${UMD_MASTER_KEY:-}
+      # Optional: personal Telegram API credentials (obtain from https://my.telegram.org)
+      - UMD_TG_API_ID=${UMD_TG_API_ID:-}
+      - UMD_TG_API_HASH=${UMD_TG_API_HASH:-}
+      # Optional companion services (enabled via --profile tg-desktop / --profile x-browser)
+      - UMD_TG_DESKTOP_URL=${UMD_TG_DESKTOP_URL:-http://umd-tg-desktop:6080}
+      - UMD_TG_DESKTOP_DOWNLOAD_DIR=/downloads/tg_desktop
+      - UMD_X_BROWSER_URL=${UMD_X_BROWSER_URL:-http://umd-x-browser:6081}
+    volumes:
+      - ${UMD_DATA_DIR:-./data}:/data
+      - ${UMD_DOWNLOAD_DIR:-./downloads}:/downloads
+      - ${UMD_TMP_DIR:-./runtime}:/work
+      - x-session:/run/umd-x:ro
+      - x-control:/run/umd-x-control
+      # Optional extra authorized download roots (automatically browsable under /downloads):
+      # - /path/to/media:/downloads/media
+    networks:
+      - umd-internal
+      - umd-x
+    healthcheck:
+      test: ["CMD", "sh", "-c", "curl -fs http://127.0.0.1:${UMD_PORT:-8090}/api/health >/dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional standalone Official Telegram Desktop noVNC relay (linux/amd64 only).
+  # Enable with: docker compose --profile tg-desktop up -d
+  umd-tg-desktop:
+    profiles: ["tg-desktop"]
+    image: ${UMD_TG_DESKTOP_IMAGE:-ghcr.io/ritacuk/umd-web-tg-desktop:0.1.0}
+    container_name: umd-tg-desktop
+    restart: unless-stopped
+    init: true
+    shm_size: "512m"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ${UMD_DATA_DIR:-./data}/tg_desktop_config:/config
+      - ${UMD_DOWNLOAD_DIR:-./downloads}/tg_desktop:/config/Downloads
+    networks:
+      - umd-internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional isolated Firefox ESR helper for interactive X/Twitter login.
+  # Enable with: docker compose --profile x-browser up -d
+  umd-x-browser:
+    profiles: ["x-browser"]
+    image: ${UMD_X_BROWSER_IMAGE:-ghcr.io/ritacuk/umd-web-x-browser:0.1.0}
+    container_name: umd-x-browser
+    restart: unless-stopped
+    init: true
+    shm_size: "512m"
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - x-session:/profile
+      - x-control:/run/umd-x-control
+    networks:
+      - umd-x
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  x-session:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700,size=512m
+  x-control:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=1000,gid=1000,mode=0700,size=1m
+
+networks:
+  umd-internal:
+    driver: bridge
+  umd-x:
+    driver: bridge

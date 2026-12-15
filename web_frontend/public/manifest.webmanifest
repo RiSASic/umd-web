@@ -1,0 +1,9 @@
+{
+  "name": "链接解析下载器",
+  "short_name": "链接下载器",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fcfcfb",
+  "theme_color": "#d97757",
+  "description": "多平台视频、图文、网盘、BT 与 Telegram 统一解析下载器（Docker Web 版）"
+}

@@ -47,6 +47,7 @@ type Options struct {
 
 // Manager 管理所有下载任务。所有方法都可以并发调用。
 type Manager struct {
+	traffic        Traffic
 	captchaHandler engine.CaptchaHandler
 	dataDir        string
 	defaults       config.Settings
@@ -84,6 +85,8 @@ type Manager struct {
 }
 
 type job struct {
+	route    Route
+	local    *engine.RateLimiter
 	cancel   context.CancelCauseFunc
 	dl       *engine.Download
 	received atomic.Int64
@@ -494,7 +497,11 @@ func (m *Manager) UpdateSettings(s config.Settings) (config.Settings, error) {
 // limitLocked 按设置里的限速和现在各自的速度，重新分给引擎和自己下载数据的平台。每次统计速度时调用。
 func (m *Manager) limitLocked() {
 	total := m.settings.SpeedLimitKB * 1024
+	if p := m.traffic.policy; p != nil {
+		total = p.Down
+	}
 	var ownTasks, engTasks int
+	engTasks = len(m.traffic.external)
 	var ownSpeed, engSpeed int64
 	for _, j := range m.jobs {
 		if j.own {
@@ -506,10 +513,14 @@ func (m *Manager) limitLocked() {
 		}
 	}
 	own, eng := splitLimit(total, ownTasks, engTasks, ownSpeed, engSpeed)
+	if m.traffic.policy != nil && total > 0 && ownTasks > 0 && engTasks > 0 {
+		own = total * int64(ownTasks) / int64(ownTasks+engTasks)
+		eng = total - own
+	}
 	// 差一点点不用改（每半秒算一次）；开关限速、回到全部归一边时要改准
 	changed := func(old, now int64) bool {
 		d := old - now
-		return d != 0 && (old == 0 || now == 0 || now == total || d > total/50 || -d > total/50)
+		return d != 0 && (m.traffic.policy != nil || (old == 0 || now == 0 || now == total || d > total/50 || -d > total/50))
 	}
 	if changed(m.ownRate, own) {
 		m.ownRate = own
@@ -531,12 +542,18 @@ func (m *Manager) scheduleLocked() {
 	if !m.started || m.closed {
 		return
 	}
-	for len(m.jobs) < m.settings.MaxConcurrent {
+	if !m.webReady() {
+		return
+	}
+	limit := m.settings.MaxConcurrent
+	if p := m.traffic.policy; p != nil {
+		limit = p.Slots - len(m.traffic.external)
+	}
+	for len(m.jobs) < limit {
 		var next *Task
 		for _, id := range m.order {
-			if t := m.tasks[id]; t.Status == StatusQueued {
+			if t := m.tasks[id]; t.Status == StatusQueued && !m.blocked(t) && (next == nil || t.Priority > next.Priority) {
 				next = t
-				break
 			}
 		}
 		if next == nil {
@@ -549,6 +566,10 @@ func (m *Manager) scheduleLocked() {
 func (m *Manager) startLocked(t *Task) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	j := &job{cancel: cancel, phase: "正在解析"}
+	j.route = m.route(t.Provider)
+	if p := m.traffic.policy; p != nil {
+		j.local = engine.NewRateLimiter(p.PerTask)
+	}
 	m.jobs[t.ID] = j
 	t.Status = StatusRunning
 	t.Error, t.NeedLogin = "", false
@@ -570,6 +591,12 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 	conns := t.Conns
 	if conns <= 0 {
 		conns = m.settings.ConnsPerTask
+	}
+	if p := m.traffic.policy; p != nil {
+		conns = p.Connections
+		if t.Conns > 0 {
+			conns = min(t.Conns, p.Connections)
+		}
 	}
 	state := t.State
 	m.mu.Unlock()
@@ -612,11 +639,23 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 	}
 	ctx = engine.WithSourcePersister(ctx, persist)
 	// 每次解析均使用最新的平台信息；兼容只返回 Source.Persist 的旧适配器。
+	client := boundClient(m.client, j.route)
+	if client != m.client {
+		defer client.CloseIdleConnections()
+	}
 	resolve := func(ctx context.Context, refresh bool) (*engine.Source, error) {
 		m.mu.Lock()
 		cur := t.Source
 		m.mu.Unlock()
-		s, err := res.Resolve(ctx, cur, refresh)
+		var s *engine.Source
+		var err error
+		if custom, ok := res.(interface {
+			ResolveWithClient(context.Context, json.RawMessage, bool, *http.Client) (*engine.Source, error)
+		}); ok && j.route != (Route{}) {
+			s, err = custom.ResolveWithClient(ctx, cur, refresh, client)
+		} else {
+			s, err = res.Resolve(ctx, cur, refresh)
+		}
 		if s != nil && len(s.Persist) > 0 {
 			if perr := persist(s.Persist); perr != nil {
 				return nil, perr
@@ -654,13 +693,16 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 			m.mu.Unlock()
 			return engine.Permanent(err)
 		}
+		if policy := m.traffic.policy; policy != nil && src.Fetch == nil {
+			t.Stage = policy.Stage
+		}
 		t.FilePath = p
 		t.Name = filepath.Base(t.FilePath)
 	}
 	if src.Size >= 0 {
 		t.Size = src.Size
 	}
-	partial := t.FilePath + partialExt
+	partial := t.partial()
 	j.phase = phaseDownloading
 	m.saveLocked()
 	m.events.TaskUpdated(m.viewLocked(t))
@@ -681,9 +723,9 @@ func (m *Manager) download(ctx context.Context, t *Task, j *job) error {
 			return resolve(ctx, refresh)
 		}
 		dl := engine.New(engine.Options{
-			Path:    partial,
-			Conns:   conns,
-			Client:  m.client,
+			Path:   partial,
+			Conns:  conns,
+			Client: client, LocalLimit: j.local,
 			Limiter: m.limiter,
 			Counter: &j.received,
 		}, getSource, state)
@@ -882,7 +924,7 @@ func (m *Manager) PendingCleanups() int {
 func (m *Manager) finalize(t *Task) error {
 	m.mu.Lock()
 	final := t.FilePath
-	partial := final + partialExt
+	partial := t.partial()
 	if _, err := os.Stat(final); err == nil { // 期间有同名文件出现了：换个名字
 		p, err := fsutil.UniquePath(filepath.Dir(final), filepath.Base(final), m.pathTakenLocked(t.ID))
 		if err != nil {
@@ -932,9 +974,13 @@ func (m *Manager) finishJob(ctx context.Context, t *Task, j *job, err error) {
 		}
 		t.Error, t.NeedLogin = shown.Error(), account.NeedsLogin(err)
 		m.noteExpired(t.Provider, err)
-		if !engine.IsPermanent(err) && t.AutoRetries < m.settings.MaxAutoRetries && !m.closed {
+		retries := m.settings.MaxAutoRetries
+		if p := m.traffic.policy; p != nil {
+			retries = p.Retries
+		}
+		if !engine.IsPermanent(err) && t.AutoRetries < retries && !m.closed {
 			t.AutoRetries++
-			delay := retryDelay(t.AutoRetries)
+			delay := m.retryDelay(t.AutoRetries)
 			t.RetryAt = time.Now().Add(delay).UnixMilli()
 			id := t.ID
 			m.timers[id] = time.AfterFunc(delay, func() { m.autoRetry(id) })
@@ -983,7 +1029,7 @@ func (m *Manager) stopTimerLocked(id string) {
 func (m *Manager) removeLocked(t *Task, completed, deleteFile bool) {
 	m.finishInBackgroundLocked(t) // 例如删除临时转存到网盘里的文件
 	if t.FilePath != "" {
-		removePath(t.FilePath + partialExt)
+		removePath(t.partial())
 		if completed && deleteFile {
 			removePath(t.FilePath)
 		}
@@ -1021,7 +1067,7 @@ func (m *Manager) pathTakenLocked(self string) func(string) bool {
 }
 
 func (m *Manager) viewLocked(t *Task) TaskView {
-	v := TaskView{
+	v := TaskView{Priority: t.Priority,
 		ID:         t.ID,
 		Provider:   t.Provider,
 		Name:       t.Name,

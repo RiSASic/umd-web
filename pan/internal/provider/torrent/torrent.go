@@ -81,7 +81,8 @@ type Manager struct {
 	closed  bool
 	running map[metainfo.Hash]bool // 正在下载的种子（同一个种子同时只能有一个任务）
 
-	limit *rate.Limiter // 下载限速，所有种子共用
+	upload *rate.Limiter
+	limit  *rate.Limiter // 下载限速，所有种子共用
 
 	fetching atomic.Bool // 正在取公开 Tracker 列表
 
@@ -97,7 +98,7 @@ func New(dataDir string, httpClient *http.Client) *Manager {
 		httpClient = http.DefaultClient
 	}
 	return &Manager{dir: filepath.Join(dataDir, "torrent"), http: httpClient, running: map[metainfo.Hash]bool{},
-		limit: rate.NewLimiter(rate.Inf, 1<<20)} // 一次能攒的额度不能比一次读的数据小，不然 BT 库会崩溃
+		upload: rate.NewLimiter(rate.Inf, 1<<20), limit: rate.NewLimiter(rate.Inf, 1<<20)} // 一次能攒的额度不能比一次读的数据小，不然 BT 库会崩溃
 }
 
 // Close 关掉 BT 客户端（退出时调用）。
@@ -140,6 +141,7 @@ func (m *Manager) getClient() (*torrent.Client, error) {
 	// 默认每秒只试 10 个人、同时只试 25 个：公开的种子里大半是连不上的，要多试才快
 	cfg.DialRateLimiter = rate.NewLimiter(40, 40)
 	cfg.DownloadRateLimiter = m.limit
+	cfg.UploadRateLimiter = m.upload
 	cfg.HalfOpenConnsPerTorrent = 50
 	cfg.TotalHalfOpenConns = 150
 	cfg.TorrentPeersHighWater = 1000
@@ -449,6 +451,14 @@ type Resolver struct{ m *Manager }
 
 // NewResolver 创建 BT 任务的解析器。
 func NewResolver(m *Manager) *Resolver { return &Resolver{m: m} }
+
+func (r *Resolver) SetUploadLimit(n int64) {
+	v := rate.Limit(n)
+	if n <= 0 {
+		v = rate.Inf
+	}
+	r.m.upload.SetLimit(v)
+}
 
 // SetSpeedLimit 实现 queue.SpeedLimiter：设置里的限速，0 表示不限。
 func (r *Resolver) SetSpeedLimit(bytesPerSec int64) {

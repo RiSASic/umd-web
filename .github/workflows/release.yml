@@ -1,0 +1,285 @@
+name: Release & Publish GHCR
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+  attestations: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  verify:
+    name: Pre-release Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: pan/go.mod
+      - name: Run Python, Frontend & Go checks
+        env:
+          GOTOOLCHAIN: auto
+          CGO_ENABLED: "0"
+        run: |
+          pip install -r web_backend/requirements-web.txt
+          python3 scripts/test_auth_hardening.py -v
+          python3 scripts/test_traffic.py -v
+          python3 scripts/test_tdata_io.py -v
+          (cd web_frontend && npm ci --no-fund --no-audit && npm run build)
+          (cd pan && go test -tags nowebtorrent,purego_utp ./internal/...)
+
+  build-and-accept:
+    name: Build & Accept (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "image=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build ${{ matrix.platform }} image for acceptance test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: umd-web:accept-${{ matrix.arch }}
+          build-args: |
+            UMD_VERSION=${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run clean-room acceptance smoke test (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          TMP_ROOT="$(mktemp -d)"
+          mkdir -p "$TMP_ROOT/data" "$TMP_ROOT/downloads" "$TMP_ROOT/runtime"
+          chmod 777 "$TMP_ROOT/data" "$TMP_ROOT/downloads" "$TMP_ROOT/runtime"
+          docker run -d --name umd-accept-${{ matrix.arch }} \
+            --platform ${{ matrix.platform }} \
+            -p 127.0.0.1:18091:8090 \
+            -v "$TMP_ROOT/data:/data" \
+            -v "$TMP_ROOT/downloads:/downloads" \
+            -v "$TMP_ROOT/runtime:/work" \
+            umd-web:accept-${{ matrix.arch }}
+          trap 'docker rm -f umd-accept-${{ matrix.arch }} >/dev/null 2>&1 || true; rm -rf "$TMP_ROOT"' EXIT
+          for _ in $(seq 1 45); do
+            if curl -fs http://127.0.0.1:18091/api/health >/tmp/health.json 2>/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/health.json
+          python3 -c 'import json; d=json.load(open("/tmp/health.json")); assert d["status"]=="ok" and d["pan_alive"] is True, d'
+          curl -fs http://127.0.0.1:18091/api/auth/status >/tmp/auth.json
+          python3 -c 'import json; d=json.load(open("/tmp/auth.json")); assert d["needs_setup"] is True, d'
+
+      - name: Trivy scan (${{ matrix.arch }})
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: umd-web:accept-${{ matrix.arch }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Push verified ${{ matrix.platform }} digest to GHCR
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          outputs: type=image,name=${{ steps.ver.outputs.image }},push-by-digest=true,name-canonical=true
+          build-args: |
+            UMD_VERSION=${{ steps.ver.outputs.version }}
+          cache-from: type=gha
+
+      - name: Export verified digest
+        run: |
+          mkdir -p /tmp/digests
+          touch "/tmp/digests/${{ steps.push.outputs.digest#sha256: }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-release:
+    name: Publish Multi-Arch Manifest, SBOM, Attestation & Release
+    runs-on: ubuntu-latest
+    needs: build-and-accept
+    if: always() && (needs.build-and-accept.result == 'success')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download verified architecture digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Resolve tags & image name
+        id: meta
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          MINOR="$(echo "$VER" | awk -F. '{print $1"."$2}')"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="${{ env.REGISTRY }}/${REPO_LOWER}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Create & push multi-arch manifest list
+        id: manifest
+        working-directory: /tmp/digests
+        run: |
+          IMAGE="${{ steps.meta.outputs.image }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+          MINOR="${{ steps.meta.outputs.minor }}"
+          SHORT_SHA="${{ steps.meta.outputs.short_sha }}"
+          DIGESTS="$(printf "${IMAGE}@sha256:%s " *)"
+          docker buildx imagetools create \
+            -t "${IMAGE}:${TAG}" \
+            -t "${IMAGE}:${VER}" \
+            -t "${IMAGE}:${MINOR}" \
+            -t "${IMAGE}:sha-${SHORT_SHA}" \
+            -t "${IMAGE}:latest" \
+            ${DIGESTS}
+          FINAL_DIGEST="$(docker buildx imagetools inspect "${IMAGE}:${VER}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "digest=${FINAL_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance for main image
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.manifest.outputs.digest }}
+          push-to-registry: true
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
+          format: spdx-json
+          output-file: umd-web-${{ steps.meta.outputs.tag }}-sbom.spdx.json
+
+      - name: Publish optional companion images (tg-desktop amd64 & x-browser multi-arch)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.tg-desktop
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}-tg-desktop:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}-tg-desktop:latest
+          cache-from: type=gha
+
+      - name: Publish optional x-browser companion image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.x-browser
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}-x-browser:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image }}-x-browser:latest
+          cache-from: type=gha
+
+      - name: Create GitHub Release with Compose files & SBOM
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "UMD-Web ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## UMD-Web ${{ steps.meta.outputs.tag }}
+
+            Self-hosted Docker Web media & cloud-drive downloader based on [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) (`v2.8.1`).
+
+            ### Container Images (GHCR)
+            - **Main image (`linux/amd64`, `linux/arm64`)**:
+              - `${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}`
+              - `${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}`
+              - `${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.short_sha }}`
+              - `${{ steps.meta.outputs.image }}:latest`
+              - Digest: `${{ steps.manifest.outputs.digest }}`
+            - **Optional Telegram Desktop Relay (`linux/amd64`)**: `${{ steps.meta.outputs.image }}-tg-desktop:${{ steps.meta.outputs.version }}`
+            - **Optional X Browser Helper (`linux/amd64`, `linux/arm64`)**: `${{ steps.meta.outputs.image }}-x-browser:${{ steps.meta.outputs.version }}`
+
+            ### Source & Supply-Chain Verification
+            - **Source Commit**: `${{ github.sha }}`
+            - **License**: GPL-3.0-only
+            - **SBOM**: Attached as `umd-web-${{ steps.meta.outputs.tag }}-sbom.spdx.json`
+            - **Build Provenance**: Signed via GitHub Attestations (`gh attestation verify oci://${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }} --owner ${{ github.repository_owner }}`)
+
+            ### Quick Start
+            Download `compose.yaml` and `.env.example` from the assets below, copy `.env.example` to `.env`, and run:
+            ```bash
+            docker compose up -d
+            ```
+          files: |
+            compose.yaml
+            compose.hostnet.yaml
+            .env.example
+            umd-web-${{ steps.meta.outputs.tag }}-sbom.spdx.json

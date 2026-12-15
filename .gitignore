@@ -64,3 +64,13 @@ pan/internal/provider/telegram/builtin/api.txt
 
 # 开发交接记录（本地用，含测试账号/链接说明）
 /开发交接/
+
+# Docker Web build artifacts & local runtime data
+web_frontend/node_modules/
+web_frontend/dist/
+/data/
+/downloads/
+/runtime/
+/secrets/
+*.session
+*.session-journal

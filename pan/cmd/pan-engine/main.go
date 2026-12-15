@@ -156,6 +156,9 @@ type request struct {
 
 // params 是所有方法参数的并集（各方法只用到其中几个）。
 type params struct {
+	Policy     queue.WebPolicy
+	Action     string
+	Amount     int
 	Text       string           `json:"text"`
 	Link       share.Link       `json:"link"`
 	Pwd        string           `json:"pwd"`
@@ -336,6 +339,13 @@ func (s *server) dispatch(ctx context.Context, method string, p params) (any, er
 		return nil, nil
 	case "retryFailed":
 		return q.RetryFailed(), nil
+	case "webPolicy":
+		q.ApplyPolicy(p.Policy)
+		return true, nil
+	case "webBudget":
+		return q.External(p.Action, p.ID, p.Amount)
+	case "webPriority":
+		return nil, q.Priority(p.ID, p.Amount)
 	case "getSettings":
 		return q.Settings(), nil
 	case "saveSettings":

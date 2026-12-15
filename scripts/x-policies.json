@@ -1,0 +1,20 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisablePasswordReveal": true,
+    "PasswordManagerEnabled": false,
+    "DisableAccounts": true,
+    "DisableDeveloperTools": true,
+    "DisablePrivateBrowsing": true,
+    "DisableProfileImport": true,
+    "DontCheckDefaultBrowser": true,
+    "OfferToSaveLogins": false,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "WebsiteFilter": {
+      "Block": ["<all_urls>"],
+      "Exceptions": ["https://x.com/*","https://*.x.com/*","https://*.twimg.com/*","https://*.arkoselabs.com/*","https://*.hcaptcha.com/*","https://challenges.cloudflare.com/*"]
+    }
+  }
+}

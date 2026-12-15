@@ -13,15 +13,20 @@ def app_root():
 
 
 def data_root():
-    """用户数据目录 %APPDATA%\\VideoDownloader：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
-    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
+    """用户数据目录：优先使用环境变量 UMD_DATA_DIR，否则回退 %APPDATA%\\VideoDownloader 或 ~/.local/share/VideoDownloader。"""
+    env_dir = os.environ.get('UMD_DATA_DIR', '').strip()
+    if env_dir:
+        return env_dir
     return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
 
 
 ROOT = app_root()
 DATA = data_root()
 CONFIG_PATH = os.path.join(DATA, 'config.json')
-DEFAULT_DOWNLOAD_DIR = os.path.join(os.path.expanduser('~'), 'Downloads', '链接解析下载器')
+DEFAULT_DOWNLOAD_DIR = (
+    os.environ.get('UMD_DOWNLOAD_DIR', '').strip()
+    or os.path.join(os.path.expanduser('~'), 'Downloads', '链接解析下载器')
+)
 
 # 2.1 之前这些数据放在程序文件夹里
 LEGACY_ITEMS = ('config.json', 'history.db', 'history.db-wal', 'history.db-shm', 'tasks.json', 'cookies', 'avatar')
@@ -246,7 +251,24 @@ class Settings:
 
 
 def ffmpeg_dir():
+    exe = 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg'
     for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
-        if os.path.isfile(os.path.join(d, 'ffmpeg.exe')):
+        if os.path.isfile(os.path.join(d, exe)):
             return d
+    if os.name != 'nt':
+        found = shutil.which('ffmpeg')
+        if found:
+            return os.path.dirname(found)
     return None
+
+
+def ffmpeg_bin():
+    exe = 'ffmpeg.exe' if os.name == 'nt' else 'ffmpeg'
+    d = ffmpeg_dir()
+    return os.path.join(d, exe) if d else exe
+
+
+def ffprobe_bin():
+    exe = 'ffprobe.exe' if os.name == 'nt' else 'ffprobe'
+    d = ffmpeg_dir()
+    return os.path.join(d, exe) if d else exe

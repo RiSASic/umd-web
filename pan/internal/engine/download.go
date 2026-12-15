@@ -19,11 +19,12 @@ import (
 
 // Options 是单个下载的参数。
 type Options struct {
-	Path         string        // 写入的文件路径（一般是 “文件名.pandl” 临时文件）
-	Conns        int           // 最大并发连接数
-	MinSplit     int64         // 动态拆分时每段的最小大小，默认 1MB
-	BufSize      int           // 每条连接的缓冲区大小，默认 1MB
-	Client       *http.Client  // 必填
+	Path         string       // 写入的文件路径（一般是 “文件名.pandl” 临时文件）
+	Conns        int          // 最大并发连接数
+	MinSplit     int64        // 动态拆分时每段的最小大小，默认 1MB
+	BufSize      int          // 每条连接的缓冲区大小，默认 1MB
+	Client       *http.Client // 必填
+	LocalLimit   *RateLimiter
 	Limiter      *RateLimiter  // 全局限速，可为 nil
 	Counter      *atomic.Int64 // 收到的字节数（测速用），可为 nil
 	MaxRetries   int           // 单条连接连续失败多少次后放弃，默认 8
@@ -948,7 +949,22 @@ func (d *Download) fill(ctx context.Context, src *Source, r io.Reader, buf []byt
 	n := 0
 	start := time.Now()
 	for n < len(buf) {
-		k, err := r.Read(buf[n:])
+		chunk := buf[n:]
+		if d.opts.LocalLimit != nil {
+			// Bound read-ahead before charging the shared web budget.
+			var rate int64
+			for _, l := range []*RateLimiter{d.opts.LocalLimit, d.opts.Limiter} {
+				if l != nil {
+					if v := l.Rate(); v > 0 && (rate == 0 || v < rate) {
+						rate = v
+					}
+				}
+			}
+			if rate > 0 {
+				chunk = chunk[:min(len(chunk), max(1024, min(65536, int(rate/16))))]
+			}
+		}
+		k, err := r.Read(chunk)
 		now := time.Now()
 		if k > 0 {
 			n += k
@@ -966,11 +982,11 @@ func (d *Download) fill(ctx context.Context, src *Source, r io.Reader, buf []byt
 			seg.writing = pos + int64(n) // 登记已经收到哪了：拆分、接管从这里之后劈
 			end := seg.end
 			d.mu.Unlock()
-			if pos+int64(n) >= end {
-				if d.opts.Limiter != nil {
-					d.opts.Limiter.Take(k) // 不用等，但要算进限速里，别的连接会因此慢一点
+			if d.opts.LocalLimit != nil {
+				stall.Stop()
+				if e := d.opts.LocalLimit.WaitN(ctx, k); e != nil {
+					return n, e
 				}
-				return n, nil // 这一段的结尾已经到了（可能被拆分或接管），不用再读
 			}
 			if d.opts.Limiter != nil {
 				stall.Stop() // 限速等待不算卡死
@@ -978,6 +994,9 @@ func (d *Download) fill(ctx context.Context, src *Source, r io.Reader, buf []byt
 				if werr != nil {
 					return n, werr
 				}
+			}
+			if pos+int64(n) >= end {
+				return n, nil
 			}
 			stall.Reset(d.stallAfter(src))
 		}

@@ -1,0 +1,21 @@
+# 上游 link-downloader 核心依赖（剔除 PySide6 / pyinstaller 等 Windows 桌面专属包）
+yt-dlp[default,curl-cffi]==2026.12.12
+yt-dlp-ejs==0.9.0
+curl_cffi==0.16.3
+segno==1.6.6
+requests>=2.32,<3.0
+websockets>=14.0
+
+# Docker Web 后端框架与加密
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+python-multipart>=0.0.9
+cryptography>=43.0
+httpx[socks]>=0.27,<1.0
+
+# Telegram Hub（Route A/B: tdata 导入与原生 Telethon MTProto + Route D: 公开频道免登录解析）
+opentele2==2.0.0
+telethon==1.46.0
+beautifulsoup4>=4.12,<5.0
+PySocks==1.7.1
+psutil>=6,<8

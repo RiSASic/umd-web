@@ -1,0 +1,26 @@
+# Linux host-network override.
+# Use when you need direct host network interface binding (multi-NIC source IP / SO_BINDTODEVICE)
+# or when the Linux host can reach Telegram data centers while Docker bridge times out.
+#
+# Usage:
+#   docker compose -f compose.yaml -f compose.hostnet.yaml up -d
+#   docker compose -f compose.yaml -f compose.hostnet.yaml --profile tg-desktop up -d
+
+services:
+  umd-web:
+    network_mode: host
+    networks: !reset []
+    ports: !reset []
+    environment:
+      UMD_X_BROWSER_URL: http://127.0.0.1:6081
+      UMD_TG_DESKTOP_URL: http://127.0.0.1:6080
+
+  umd-x-browser:
+    ports:
+      - "127.0.0.1:6081:6081"
+
+  umd-tg-desktop:
+    network_mode: host
+    networks: !reset []
+    environment:
+      UMD_DESKTOP_BIND: 127.0.0.1

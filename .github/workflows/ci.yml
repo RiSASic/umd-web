@@ -30,6 +30,8 @@ jobs:
       - name: Syntax & import check
         run: python3 -m compileall -q app web_backend
       - name: Run unit tests
+        env:
+          PYTHONPATH: .
         run: |
           python3 scripts/test_auth_hardening.py -v
           python3 scripts/test_traffic.py -v

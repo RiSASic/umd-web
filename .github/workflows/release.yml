@@ -38,6 +38,7 @@ jobs:
           go-version-file: pan/go.mod
       - name: Run Python, Frontend & Go checks
         env:
+          PYTHONPATH: .
           GOTOOLCHAIN: auto
           CGO_ENABLED: "0"
         run: |
@@ -143,7 +144,8 @@ jobs:
       - name: Export verified digest
         run: |
           mkdir -p /tmp/digests
-          touch "/tmp/digests/${{ steps.push.outputs.digest#sha256: }}"
+          DIGEST="${{ steps.push.outputs.digest }}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v4
         with:

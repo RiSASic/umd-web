@@ -120,7 +120,7 @@ jobs:
           python3 -c 'import json; d=json.load(open("/tmp/auth.json")); assert d["needs_setup"] is True, d'
 
       - name: Trivy scan (${{ matrix.arch }})
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: umd-web:accept-${{ matrix.arch }}
           format: table
@@ -211,14 +211,14 @@ jobs:
           echo "digest=${FINAL_DIGEST}" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance for main image
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.image }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 
       - name: Generate SPDX SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.version }}
           format: spdx-json
@@ -249,7 +249,7 @@ jobs:
           cache-from: type=gha
 
       - name: Create GitHub Release with Compose files & SBOM
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.0.6
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "UMD-Web ${{ steps.meta.outputs.tag }}"

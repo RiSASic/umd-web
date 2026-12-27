@@ -15,6 +15,7 @@ import (
 
 	"pandl/internal/account"
 	"pandl/internal/engine"
+	"pandl/internal/provider/staging"
 	"pandl/internal/share"
 )
 
@@ -27,20 +28,21 @@ var downloadUAs = []string{"netdisk;P2SP;3.0.20.88", "LogStatistic", ua}
 
 // taskSource 是保存在下载任务里的信息。
 type taskSource struct {
-	Surl    string `json:"surl"` // 1 开头的完整短链 ID
+	Surl    string `json:"surl"` // 完整的短链 ID
 	Pwd     string `json:"pwd,omitempty"`
 	ShareID string `json:"shareId"`
 	UK      string `json:"uk"`
 	FsID    string `json:"fsId"`
 	Size    int64  `json:"size"`
 	Name    string `json:"name"`
-	// 临时转存到自己网盘后的位置和文件编号（下载完删除，见 transfer.go）
-	TempPath string `json:"tempPath,omitempty"`
-	TempFsID string `json:"tempFsId,omitempty"`
+	// 临时转存到自己网盘后的位置和文件编号，供续传核对，下载完保留副本。
+	TempPath  string `json:"tempPath,omitempty"`
+	TempFsID  string `json:"tempFsId,omitempty"`
+	TempOwner string `json:"tempOwner,omitempty"`
 }
 
 // Resolver 实现 queue.Resolver、queue.Finisher、queue.Sweeper：用自己的账号获取分享文件的下载地址。
-// 先试直接下（不转存）；百度不给地址时（非会员的大文件）临时转存到自己网盘再下，下完删掉。
+// 先试直接下（不转存）；百度不给地址时（非会员的大文件）临时转存到自己网盘，副本需手动核对清理。
 type Resolver struct {
 	client     *http.Client
 	noRedirect *http.Client
@@ -56,7 +58,7 @@ type Resolver struct {
 func NewResolver(client *http.Client, accounts *account.Store) *Resolver {
 	nr := *client
 	nr.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Resolver{client: client, noRedirect: &nr, accounts: accounts, refused: map[string]int64{}}
+	return &Resolver{client: client, noRedirect: &nr, accounts: accounts, refused: map[string]int64{}, space: engine.Space{Keeps: true}}
 }
 
 // sharedownload 的错误码。
@@ -83,18 +85,23 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	}
 	// 已经转存过（暂停后继续、下载地址过期）：接着用
 	if ts.TempPath != "" {
+		if ts.TempOwner != "" && ts.TempOwner != staging.Owner(v.acc.UID) {
+			return nil, engine.Permanent(staging.ErrAccountChanged)
+		}
+		if !inTemp(ts.TempPath) || ts.TempFsID == "" || ts.TempFsID == "0" {
+			return nil, engine.Permanent(errors.New("临时文件信息不完整，请重新添加任务"))
+		}
 		src, err := r.fromDrive(ctx, v, ts, ts.TempPath, ts.TempFsID)
 		if err == nil {
-			r.space.Hold(ctx, ts.TempFsID, ts.Size)
 			return src, nil
 		}
 		if !errors.Is(err, errGone) {
 			return nil, err
 		}
-		ts.TempPath, ts.TempFsID = "", "" // 临时文件没了（比如清空了那个文件夹）：重新来
+		ts.TempPath, ts.TempFsID, ts.TempOwner = "", "", "" // 临时文件没了（比如清空了那个文件夹）：重新来
 	}
 	// 自己的分享：原文件就在自己网盘里，百度也不让转存，直接下它。
-	// 注意不记 TempPath，这样下载完不会去删自己的原文件。
+	// 不记 TempPath，避免将原文件误报为转存副本。
 	own := v.acc.UID != "" && v.acc.UID == ts.UK
 	if own {
 		f, err := v.findOwn(ctx, ts)
@@ -107,7 +114,7 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 
 	// 有提取码时先校验，拿到 randsk（证明输过提取码）
 	if ts.Pwd != "" {
-		v.randsk, err = verifyPassword(ctx, v.c, v.do, strings.TrimPrefix(ts.Surl, "1"), ts.Pwd)
+		v.randsk, err = verifyPassword(ctx, v.c, v.do, shortID(ts.Surl), ts.Pwd)
 		var wrong *share.PasswordError
 		if errors.As(err, &wrong) || errors.Is(err, share.ErrNotFound) {
 			return nil, engine.Permanent(err) // 提取码不对、分享没了：重试没用

@@ -2,15 +2,12 @@ package pikpak
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +15,7 @@ import (
 
 	"pandl/internal/account"
 	"pandl/internal/engine"
+	"pandl/internal/provider/staging"
 	"pandl/internal/share"
 )
 
@@ -291,9 +289,16 @@ type taskSource struct {
 	Size  int64  `json:"size"`
 	Hash  string `json:"hash,omitempty"` // GCID
 
-	Temp  string `json:"temp,omitempty"`  // 转存到自己网盘后的文件 ID（下完放进回收站）
-	Task  string `json:"task,omitempty"`  // 还没等到结果的转存任务
-	Asked int64  `json:"asked,omitempty"` // 什么时候请求转存的（Unix 秒），还不知道结果时才有
+	Temp      string            `json:"temp,omitempty"`      // 转存到自己网盘后的文件 ID（下完放进回收站）
+	Task      string            `json:"task,omitempty"`      // 还没等到结果的转存任务
+	Asked     int64             `json:"asked,omitempty"`     // 什么时候请求转存的（Unix 秒），还不知道结果时才有
+	LocalID   string            `json:"localId,omitempty"`   // 区分同一分享文件的多次添加
+	Batch     map[string]string `json:"batch,omitempty"`     // 本次一起转存的其他文件 ID → 对应的本地任务
+	AwaitCopy bool              `json:"awaitCopy,omitempty"` // 清理时还在等同批转存的回执，不代表已有删除权限
+	TempOwner string            `json:"tempOwner,omitempty"`
+	TempDir   string            `json:"tempDir,omitempty"`
+	OriginDir string            `json:"originDir,omitempty"` // 接受转存请求时网盘给出的初始位置
+	Confirmed bool              `json:"confirmed,omitempty"` // 网盘直接返回的转存任务或副本，按时间、内容查回的不算
 }
 
 func (s *session) TaskSource(e share.Entry) (json.RawMessage, error) {
@@ -305,6 +310,7 @@ func (s *session) TaskSource(e share.Entry) (json.RawMessage, error) {
 	}
 	ts := taskSource{Share: s.id, Pwd: s.pwd, File: f.ID, Name: f.Name, Size: int64(f.Size), Hash: f.Hash}
 	if f.partial() {
+		ts.LocalID = rand.Text()
 		s.c.plan.add(ts)
 	}
 	return json.Marshal(ts)
@@ -350,13 +356,18 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
 	if err := json.Unmarshal(raw, &ts); err != nil || ts.File == "" {
 		return nil, engine.Permanent(errors.New("任务数据损坏"))
 	}
+	ctx = r.c.pinUser(ctx)
+	if ts.TempOwner != "" && r.c.user(ctx) != "" && r.c.user(ctx) != ts.TempOwner {
+		return nil, engine.Permanent(staging.ErrAccountChanged)
+	}
+	r.c.plan.drop(ts)  // 已经轮到这个任务，后面的批次不再为它预存
 	if ts.Temp != "" { // 已经转存好了：接着下自己网盘里那一份
 		src, err := r.fromDrive(ctx, ts, ts.Temp, nil)
 		if !gone(err) {
 			return src, err
 		}
-		ts.Temp = "" // 那一份没了（比如你自己删了）：重新来
-		r.c.plan.forget(r.c.user(), ts)
+		ts.Temp, ts.TempDir, ts.Confirmed = "", "", false // 那一份没了（比如你自己删了）：重新来
+		r.c.plan.forget(ts)
 	}
 	if (ts.Task != "" || ts.Asked > 0) && r.c.loggedIn() { // 上次转存到一半
 		return r.viaDrive(ctx, ts)
@@ -422,7 +433,7 @@ func source(link string, ts taskSource) *engine.Source {
 	h.Set("User-Agent", ua)
 	src := &engine.Source{URL: link, Header: h, Size: ts.Size, FileName: ts.Name, MaxConns: maxConns}
 	if hash := ts.Hash; len(hash) == 40 {
-		src.Verify = func(ctx context.Context, p string) error { return verifyGCID(ctx, p, hash) }
+		src.Verify = engine.VerifyGCID(hash)
 		src.VerifyName = "GCID"
 	}
 	return src
@@ -465,50 +476,4 @@ func permanentIfGone(err error) error {
 		return engine.Permanent(err)
 	}
 	return err
-}
-
-// verifyGCID 按 PikPak（迅雷）的 GCID 校验文件：分块算 SHA1，再把各块的 SHA1 连起来算一次 SHA1。
-func verifyGCID(ctx context.Context, path, want string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	got, err := gcid(ctx, f, st.Size())
-	if err != nil {
-		return err
-	}
-	if !strings.EqualFold(got, want) {
-		return errors.New("PikPak 校验失败（GCID 不一致）")
-	}
-	return nil
-}
-
-func gcid(ctx context.Context, r io.Reader, size int64) (string, error) {
-	block := int64(256 << 10)
-	for float64(size)/float64(block) > 512 && block < 2<<20 {
-		block <<= 1
-	}
-	all := sha1.New()
-	buf := make([]byte, block)
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		n, err := io.ReadFull(r, buf)
-		if n > 0 {
-			sum := sha1.Sum(buf[:n])
-			all.Write(sum[:])
-		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return hex.EncodeToString(all.Sum(nil)), nil
-		}
-		if err != nil {
-			return "", err
-		}
-	}
 }

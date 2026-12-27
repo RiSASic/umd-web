@@ -3,6 +3,14 @@
 All notable changes to **UMD-Web** are documented in this file.
 UMD-Web uses its own semantic version (`v0.x.y`) while explicitly tracking the upstream [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) baseline.
 
+## [v0.2.0] - 2026-12-27
+
+Based on link-downloader v2.9.7 (`19d30db`).
+
+- Added UC and Xunlei share navigation, encrypted login state and temporary transfer prompts.
+- Added Qishui metadata, Telegram private attachments, history batch operations and resolution preferences.
+- Updated Bilibili and Kuaishou parsing, stream recovery and fragment merging. SQLite schema 11 adds two drive sections and a source-specific key for generic pages.
+
 ## [v0.1.0] - 2026-12-15
 
 **Upstream baseline**: `MoyerZhang-Claude/link-downloader` `v2.8.1` (`55027f1`)

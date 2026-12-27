@@ -6,13 +6,16 @@ A self-hosted Docker Web media & cloud-drive downloader for Linux servers and NA
 
 > **Upstream Attribution & Versioning**
 > Based on [**MoyerZhang-Claude/link-downloader**](https://github.com/MoyerZhang-Claude/link-downloader), preserving full upstream Git history, copyright notices, and the **GPL-3.0** license.
-> - **UMD-Web Version**: `v0.1.0`
-> - **Upstream Baseline**: `link-downloader v2.8.1` (commit `55027f1`)
+> - **UMD-Web Version**: `v0.2.0`
+> - **Upstream Baseline**: `link-downloader v2.9.7` (commit `19d30db`)
 
 ---
 
 ## Features
 
+- **v0.2.0** downloads Qishui singles and embeds title, artist, album and lyrics when available. Previews are labeled. Set a default resolution under download settings. Select multiple library rows to move them between sections or remove records while keeping files.
+- **UC and Xunlei** support QR or website Cookie login in the cloud accounts panel. Xunlei runs a temporary Chromium session and may require verification. Login state is encrypted using AES-256-GCM. Paste a share link, browse subfolders and review temporary transfer and quota prompts before downloading. Sign in over HTTPS or a trusted network.
+- **Telegram** supports private chats and batch attachment selection. The Go engine requires its own Telegram login. Keep the data volume and master key when upgrading. The first start migrates history to schema 11. Run `./scripts/backup.sh` first. Media is excluded by default. For host networking, set `UMD_HOST_NETWORK=1` in `.env` so upgrade and rollback scripts keep that mode.
 - **Video / Gallery / Live Stream Downloader**: Built on the upstream Python core (`yt-dlp` + FFmpeg + Deno) supporting Bilibili (QR login, playlists, danmaku), YouTube, Douyin, X/Twitter, and hundreds of sites.
 - **Cloud Drive & BitTorrent Engine**: Bundles the upstream Go `pan-engine` for Baidu Netdisk, Quark, 123Pan, Mega, PikPak, plus BitTorrent / Magnet links.
 - **Flexible Telegram Support**:

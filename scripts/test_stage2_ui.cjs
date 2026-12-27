@@ -13,10 +13,13 @@ const dist = join(__dirname, '../web_frontend/dist')
     for (const [width, theme, oled] of [
       [390, 'dark', true],
       [390, 'light', false],
+      [390, 'dark', false],
+      [1280, 'light', false],
+      [1280, 'dark', true],
       [1280, 'dark', false],
     ]) {
       const p = await b.newPage({ viewport: { width, height: 844 } })
-      p.setDefaultTimeout(2600)
+      p.setDefaultTimeout(6500)
       const errors = []
       p.on('pageerror', (e) => errors.push(e.message))
       const result = []
@@ -63,9 +66,12 @@ const dist = join(__dirname, '../web_frontend/dist')
             '/api/auth/me': { username: 'mock' },
             '/api/bootstrap': { settings: { theme, dark_oled: oled }, cards },
             '/api/history': { items },
-            '/api/integrations/history': [],
+            '/api/integrations/history': [
+              { id: 1, history_id: 1, status: 'COMPLETED', target: 'Films', public_url: 'https://example.invalid/film', remote_path: '/film' },
+              { id: 2, history_id: 2, status: 'ARCHIVE_FAILED', target: 'Films', error_msg: 'Mock' },
+            ],
             '/api/integrations/jobs': [],
-            '/api/integrations/config': {},
+            '/api/integrations/config': { limits: { concurrency: 1, speed_limit_kbps: 0 }, deliveries: [], targets: [] },
             '/api/integrations/media/check': { compatible: false },
             '/api/integrations/media/jobs': [],
             '/api/integrations/nodes': {
@@ -86,10 +92,16 @@ const dist = join(__dirname, '../web_frontend/dist')
           .locator(sel)
           .first()
           .evaluate((x) => [x.scrollWidth, x.clientWidth])
+        const native = await p.locator(sel).first().locator('input[type=checkbox], select').evaluateAll(
+          nodes => nodes.filter(n => n.getClientRects().length && getComputedStyle(n).appearance !== 'none').length,
+        )
+        assert.equal(native, 0, sel + ' has unstyled controls')
         assert.ok(w[0] <= w[1] + 1, sel + ' overflow ' + w)
       }
       await p.goto('http://mock.invalid')
       await p.getByText(/最高仅 480p/).waitFor()
+      await check('.parse-info')
+      assert.equal(await p.locator('html').getAttribute('data-theme'),oled?'oled':theme)
       await check('.main-scroll')
       await click('磁力 / 种子委托')
       await check('.modal-card')
@@ -97,6 +109,15 @@ const dist = join(__dirname, '../web_frontend/dist')
       await click('提交委托')
       await menu()
       await click('媒体库')
+      await p.getByText('已归档', { exact: true }).waitFor()
+      await check('.media-library')
+      await p.getByLabel('更多操作 test1').click()
+      await p.getByText('在目标站打开', {exact: false}).waitFor()
+      await check('dialog[open]')
+      await p.keyboard.press('Escape')
+      await p.getByLabel('更多操作 test2').click()
+      await p.locator('dialog[open]').getByText('仅重试归档').waitFor()
+      await p.keyboard.press('Escape')
       for (const i of [1, 2]) await p.getByLabel('选择 test' + i).click()
       await click('合并视频')
       await check('.tool')
@@ -112,6 +133,10 @@ const dist = join(__dirname, '../web_frontend/dist')
       await menu()
       await click('设置')
       await click('开放联动')
+      for (const s of ['API 密钥','存储节点','路由规则','事件动作','归档与投递']) {
+        await click(s)
+        await check('.hub')
+      }
       for (const s of ['外部处理器', '外部下载器', '后处理规则']) {
         await click(s)
         await p.getByText('新增' + s, { exact: true }).waitFor()

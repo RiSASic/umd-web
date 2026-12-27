@@ -13,18 +13,35 @@ const previewMeta = ref<any>(null)
 const metaLoading = ref(false)
 const thumbFailed = ref<Record<number, boolean>>({})
 
+const selected = ref<number[]>([])
+const destination = ref<number|null>(null)
+let revision = 0
+async function batch(action: 'move'|'delete') {
+  if (!selected.value.length || (action === 'delete' && !confirm('删除所选历史记录？磁盘文件将保留。'))) return
+  try {
+    const r = await api.post<{affected:number}>('/api/history/batch', {
+      tab:subTab.value, ids:selected.value, action, section_id:destination.value
+    })
+    showToast('已处理 ' + r.affected + ' 条记录')
+    await load()
+  } catch(e) { showToast((e as Error).message) }
+}
+
 async function load() {
+  const current = ++revision
+  selected.value = []
   loading.value = true
   try {
     const p = new URLSearchParams({ tab: subTab.value, limit: '200' })
     if (search.value.trim()) p.set('search', search.value.trim())
     if (store.sectionFilter) p.set('section', String(store.sectionFilter))
     const r = await api.get<{ items: HistoryItem[] }>(`/api/history?${p.toString()}`)
+    if (current !== revision) return
     items.value = r.items || []
   } catch (e) {
     showToast((e as Error).message)
   } finally {
-    loading.value = false
+    if (current === revision) loading.value = false
   }
 }
 
@@ -107,6 +124,17 @@ onMounted(load)
       <button class="btn" @click="load">搜索</button>
     </div>
 
+    <div v-if="items.length && !loading" class="row" style="flex-wrap:wrap;margin-bottom:12px">
+      <button class="btn small" @click="selected = selected.length === items.length ? [] : items.map(it=>it.id)">
+        {{ selected.length === items.length ? '取消全选' : '全选本页' }} ({{ selected.length }})
+      </button>
+      <select v-model="destination" class="select">
+        <option :value="null">移出分区</option>
+        <option v-for="s in store.sections" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select>
+      <button class="btn small" :disabled="!selected.length" @click="batch('move')">批量移动</button>
+      <button class="btn small danger" :disabled="!selected.length" @click="batch('delete')">批量删记录</button>
+    </div>
     <div v-if="loading" class="empty-box">加载中…</div>
     <div v-else-if="!items.length" class="empty-box">暂无记录</div>
 
@@ -119,6 +147,7 @@ onMounted(load)
         style="padding: 0; overflow: hidden; margin-bottom: 0; cursor: pointer"
         @click="it.exists ? openPreview(it) : null"
       >
+        <input type="checkbox" v-model="selected" :value="it.id" :aria-label="'选择 '+it.title" @click.stop />
         <div style="width: 100%; aspect-ratio: 16 / 9; background: var(--subtle); display: flex; align-items: center; justify-content: center; overflow: hidden">
           <img
             v-if="it.exists && !thumbFailed[it.id]"
@@ -146,6 +175,7 @@ onMounted(load)
     <div v-else>
       <div v-for="it in items" :key="it.id" class="card">
         <div class="row spread" style="align-items: flex-start">
+          <input type="checkbox" v-model="selected" :value="it.id" :aria-label="'选择 '+it.title" />
           <div style="flex: 1; min-width: 0">
             <div style="font-weight: 600; word-break: break-word">{{ it.title || it.url }}</div>
             <div class="row hint" style="margin-top: 5px">

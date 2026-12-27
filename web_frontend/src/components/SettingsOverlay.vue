@@ -244,6 +244,62 @@ const BILI_STATE_LABEL: Record<string, string> = {
   canceled: '已取消',
 }
 
+const cookieFor = ref('')
+const cookieText = ref('')
+const xl = ref<any>(null)
+let refreshXL: number | undefined
+let xlBusy = false
+let generation = 0
+function closeXL() {
+  generation++
+  window.clearTimeout(refreshXL)
+  if (xl.value?.key) api.post('/api/pan/xunlei', { key: xl.value.key, cancel: true }).catch(()=>{})
+  xl.value = null
+  cookieText.value = ''
+  cookieFor.value = ''
+}
+onUnmounted(closeXL)
+watch(() => store.settingsTab, closeXL)
+async function stepXL(event?: MouseEvent, cookie = '') {
+  if (xlBusy) return
+  const current = generation
+  window.clearTimeout(refreshXL)
+  xlBusy = true
+  try {
+    const params:any = { key: xl.value?.key || '', cookie }
+    if (event) {
+      const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+      params.x = Math.floor((event.clientX-box.left)*1100/box.width)
+      params.y = Math.floor((event.clientY-box.top)*760/box.height)
+    }
+    xl.value ||= {}
+    const result = await api.post<any>('/api/pan/xunlei', params)
+    if (current !== generation) return
+    if (result.done) {
+      xl.value = null
+      showToast('迅雷登录成功')
+      await loadPanAccounts()
+    } else {
+      xl.value = result
+      refreshXL = window.setTimeout(()=>stepXL(), 2500)
+    }
+  } catch(e) {
+    closeXL()
+    showToast((e as Error).message)
+  } finally { xlBusy = false }
+}
+async function sendCookie(provider:string) {
+  const token = cookieText.value.trim()
+  closeXL()
+  if (!token) return
+  if (provider === 'xunlei') return stepXL(undefined, token)
+  try {
+    await api.panRpc('loginToken', {provider, token})
+    await loadPanAccounts()
+    showToast('UC 登录成功')
+  } catch { showToast('UC Cookie 无效或已过期') }
+}
+
 async function loadPanAccounts() {
   if (!store.panStatus.alive) return
   panLoading.value = true
@@ -880,6 +936,16 @@ onUnmounted(clearTimers)
           </div>
           <div class="setting-row">
             <div>
+              <div class="setting-title">默认清晰度</div>
+              <div class="setting-desc">优先选择不超过设定值的最高画质，没有时选最低可用画质</div>
+            </div>
+            <select class="select" :value="store.settings.default_quality || 0" @change="updateSetting({default_quality:Number(($event.target as HTMLSelectElement).value)})">
+              <option :value="0">自动</option>
+              <option v-for="h in [360,480,720,1080,1440,2160,4320]" :key="h" :value="h">{{ h }}p</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
               <div class="setting-title">编码偏好</div>
               <div class="setting-desc">优先 H.264 兼容性或 AV1/H.265 更小体积</div>
             </div>
@@ -1013,6 +1079,17 @@ onUnmounted(clearTimers)
           <div v-if="!store.panStatus.alive" class="hint" style="color: var(--err); padding: 12px 0">
             网盘引擎未运行：{{ store.panStatus.error || '请检查容器状态' }}
           </div>
+          <form v-if="cookieFor" class="row" @submit.prevent="sendCookie(cookieFor)">
+            <input class="input" type="password" autocomplete="off" v-model="cookieText" :placeholder="cookieFor+' 官网 Cookie'" />
+            <button class="btn primary">验证并加密保存</button>
+            <button type="button" class="btn" @click="closeXL">取消</button>
+          </form>
+          <div v-if="xl">
+            <button class="btn" @click="closeXL">关闭迅雷登录</button>
+            <p>点击下方官网中的登录入口，用迅雷 App 扫码。页面每隔几秒刷新，三分钟后失效。</p>
+            <img v-if="xl.image" :src="xl.image" style="width:100%;cursor:pointer" alt="迅雷官网登录" @click="stepXL($event)" />
+            <span v-else>正在加载官网…</span>
+          </div>
           <div v-for="acc in panAccounts" :key="acc.provider" class="setting-row" style="align-items: flex-start; gap: 12px">
             <div style="flex: 1; min-width: 0">
               <div class="row" style="gap: 6px; margin-bottom: 2px">
@@ -1030,7 +1107,12 @@ onUnmounted(clearTimers)
               <div v-if="acc.note" class="hint" style="margin-top: 2px">{{ acc.note }}</div>
             </div>
             <div class="row" style="flex-shrink: 0">
-              <template v-if="!acc.canLogin">
+              <button v-if="['uc','xunlei'].includes(acc.provider)" class="btn small" @click="closeXL(); cookieFor=acc.provider">Cookie 登录</button>
+              <template v-if="acc.provider==='xunlei'">
+                <button class="btn primary small" @click="stepXL()">官网扫码</button>
+                <button v-if="acc.loggedIn" class="btn small danger" @click="logoutPan(acc.provider)">退出</button>
+              </template>
+              <template v-else-if="!acc.canLogin">
                 <span class="hint">直连可用</span>
               </template>
               <template v-else-if="acc.loggedIn">

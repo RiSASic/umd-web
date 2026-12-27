@@ -36,6 +36,8 @@ PLATFORMS = [
     "Reddit",
     "Baidu",
     "Quark",
+    "UC",
+    "Xunlei",
     "Other",
 ]
 
@@ -51,6 +53,8 @@ _HOST_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("Instagram", re.compile(r"(?:^|\.)instagram\.com$", re.I)),
     ("Reddit", re.compile(r"(?:^|\.)(?:reddit\.com|redd\.it)$", re.I)),
     ("Baidu", re.compile(r"(?:^|\.)(?:pan\.baidu\.com|yun\.baidu\.com)$", re.I)),
+    ("UC", re.compile(r"^drive\.uc\.cn$", re.I)),
+    ("Xunlei", re.compile(r"^pan\.xunlei\.com$", re.I)),
     ("Quark", re.compile(r"(?:^|\.)pan\.quark\.cn$", re.I)),
 ]
 

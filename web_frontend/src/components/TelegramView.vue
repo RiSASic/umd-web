@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PrivateAttachments from "./PrivateAttachments.vue"
 import { computed, onMounted, ref, watch } from 'vue'
 import { api, fmtBytes, fmtTime } from '../api'
 import { showToast, store } from '../store'
@@ -21,7 +22,7 @@ async function checkNetwork() {
   } catch(e) { network.value = (e as Error).message }
   finally { checking.value = false }
 }
-const hubTab = ref<'session' | 'mtproto' | 'desktop' | 'public'> (props.account ? 'session' : store.tgBrowse ? 'mtproto' : 'public')
+const hubTab = ref<'session' | 'mtproto' | 'desktop' | 'public' | 'private'> (props.account ? 'session' : store.tgBrowse ? 'mtproto' : 'public')
 
 // 公共状态
 const hubStatus = ref<any>(null)
@@ -51,6 +52,8 @@ const loginBusy = ref(false)
 const customApiId = ref('')
 const customApiHash = ref('')
 
+const privateOnly = ref(false)
+let dialogRevision = 0
 const dialogs = ref<any[]>([])
 const dialogsBusy = ref(false)
 const activeDialog = ref<any>(null)
@@ -329,6 +332,12 @@ async function loadDialogs() {
 }
 
 async function openDialog(d: any, append = false) {
+  const revision = ++dialogRevision
+  if (!append) {
+    messages.value = []
+    selectedMsgIds.value.clear()
+    msgNextOffset.value = 0
+  }
   activeDialog.value = d
   msgBusy.value = true
   try {
@@ -341,6 +350,7 @@ async function openDialog(d: any, append = false) {
       media_type: msgMediaType.value,
     })
     const r = await api.get<any>(`/api/tg/hub/messages?${q.toString()}`)
+    if (revision !== dialogRevision) return
     if (append) messages.value = [...messages.value, ...(r.items || [])]
     else {
       messages.value = r.items || []
@@ -350,7 +360,7 @@ async function openDialog(d: any, append = false) {
   } catch (e) {
     showToast((e as Error).message)
   } finally {
-    msgBusy.value = false
+    if (revision === dialogRevision) msgBusy.value = false
   }
 }
 
@@ -510,12 +520,14 @@ onMounted(async () => {
       <h1 class="page-h1 serif">Telegram</h1>
       <div class="row tg-tabs">
         <button class="chip" :class="{on:hubTab==='public'}" @click="store.tgBrowse=false; hubTab='public'">公开频道 · 免登录</button>
-        <button class="chip" :class="{on:hubTab==='mtproto'}" @click="hubTab='mtproto'">我的频道与群组</button>
+        <button class="chip" :class="{on:hubTab==='mtproto'}" @click="hubTab='mtproto'">私聊、群组与频道</button>
+        <button class="chip" :class="{on:hubTab==='private'}" @click="hubTab='private'">引擎私聊附件</button>
         <button class="btn small" @click="store.settingsTab='telegram'; store.settingsOpen=true">Telegram 账号设置</button>
       </div>
       <p v-if="hubTab==='mtproto' && !isLoggedIn" class="hint">{{statusBusy ? '正在验证授权…' : hubStatus?.error || '请在 Telegram 账号设置中登录或导入账号。官方客户端中的聊天请在客户端内查看。'}}</p>
     </template>
 
+    <PrivateAttachments v-if="!account && hubTab === 'private'" />
     <!-- ================= TAB 1: Session 导入 (Route A) ================= -->
     <div v-if="hubTab === 'session'">
       <!-- 当前已导入账号卡片 -->
@@ -703,12 +715,13 @@ onMounted(async () => {
       <div v-if="!account && isLoggedIn" class="tg-dialogs" style="display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 14px; align-items: start">
         <div class="card" style="max-height: 620px; overflow-y: auto; padding: 10px">
           <div class="row spread" style="margin-bottom: 8px">
+            <label><input type="checkbox" v-model="privateOnly" /> 仅私聊</label>
             <b>对话与频道（{{ dialogs.length }}）</b>
             <button class="btn small" :disabled="dialogsBusy" @click="loadDialogs">刷新</button>
           </div>
           <div v-if="!dialogs.length" class="hint" style="padding: 16px 0">点击「刷新」加载聊天、群组与频道</div>
           <button
-            v-for="d in dialogs"
+            v-for="d in dialogs.filter(d=>!privateOnly || d.kind==='user')"
             :key="d.id"
             class="nav-item"
             :class="{ active: activeDialog?.id === d.id }"
@@ -742,6 +755,8 @@ onMounted(async () => {
                 <label class="row hint" style="cursor: pointer">
                   <input v-model="msgMediaOnly" type="checkbox" @change="openDialog(activeDialog, false)" /> 仅看媒体
                 </label>
+                <button class="btn small" @click="selectedMsgIds = new Set(messages.filter(m=>m.has_media).map(m=>m.id))">全选附件</button>
+                <button class="btn small" @click="selectedMsgIds.clear()">清空选择</button>
                 <button class="btn primary small" :disabled="!selectedMsgIds.size" @click="downloadSelectedMsgs">
                   下载所选 ({{ selectedMsgIds.size }})
                 </button>

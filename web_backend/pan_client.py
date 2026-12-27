@@ -186,6 +186,11 @@ class PanClient:
                 self._on_log("info", f"[pan-engine] {text}")
 
     def _handle_event(self, ev_name: str, data: Any) -> None:
+        if ev_name == "xunleiWeb":
+            import asyncio
+            from .xunlei import respond
+            asyncio.run_coroutine_threadsafe(respond(self, data), self.loop)
+            return
         if ev_name == "ready":
             self.alive = True
             self.error = ""

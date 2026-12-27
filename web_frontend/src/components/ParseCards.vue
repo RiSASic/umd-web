@@ -8,7 +8,7 @@ const selectedOpt = reactive<Record<string, number>>({})
 const selectedPanEntries = reactive<Record<string, Set<string>>>({})
 const passcodeInputs = reactive<Record<string, string>>({})
 const tgItems = reactive<Record<string, any[]>>({})
-const tgSelected = reactive<Record<string, Set<number>>>({})
+const tgSelected = reactive<Record<string, Set<string>>>({})
 const customDirs = reactive<Record<string, string>>({})
 const busyCard = ref<Record<string, boolean>>({})
 
@@ -17,10 +17,27 @@ function effectiveDir(cardId: string): string {
 }
 
 function getOptIndex(card: ParseCard): number {
-  return selectedOpt[card.id] ?? 0
+  if (selectedOpt[card.id] !== undefined) return selectedOpt[card.id]
+  const cap = Number(store.settings.default_quality)
+  if (!cap) return 0
+  const video = (card.video?.options || []).filter(o => o.height > 0 && o.kind === 'video')
+  const below = video.filter(o => o.height <= cap).sort((a,b) => b.height-a.height)
+  return (below[0] || video.sort((a,b) => a.height-b.height)[0])?.index ?? 0
+}
+
+const directories = reactive<Record<string, any[][]>>({})
+async function browse(card: ParseCard, dir?: string) {
+  const stack = directories[card.id] ||= []
+  try {
+    if (dir) stack.push(await api.panRpc('listDir', {sessionId:card.share?.sessionId, dirId:dir}) || [])
+    else stack.pop()
+    delete selectedPanEntries[card.id]
+  } catch(e) { showToast((e as Error).message) }
 }
 
 function panEntries(card: ParseCard): any[] {
+  const stack = directories[card.id]
+  if (stack?.length) return stack[stack.length - 1]
   return (card.share?.entries || []) as any[]
 }
 
@@ -67,14 +84,21 @@ async function downloadPan(card: ParseCard) {
   }
   busyCard.value[card.id] = true
   try {
-    await api.panRpc('addShareTasks', {
+    const note = await api.panRpc('stageNote', {
+      sessionId: sid, sizes: chosen.filter(e => !e.isDir).map(e => e.size ?? -1),
+      folders: chosen.filter(e => e.isDir).length
+    })
+    if (note?.text && !confirm(note.text + '\n继续下载？')) return
+    const result = await api.panRpc('addShareTasks', {
       sessionId: sid,
       entries: chosen,
       saveDir: effectiveDir(card.id),
       platform: card.provider_name || card.provider || '网盘',
       owner: card.share?.title || '',
     })
-    showToast(`已添加 ${chosen.length} 项到网盘/BT下载队列`)
+    if (result.duplicate) return showToast('该批次已在队列中')
+    if (result.errors?.length) return showToast(result.errors.join(' · '))
+    showToast(`已添加 ${result.added?.length || 0} 项到网盘/BT下载队列`)
   } catch (e) {
     showToast((e as Error).message)
   } finally {
@@ -90,16 +114,17 @@ async function submitPasscode(card: ParseCard) {
   }
 }
 
+const kinds = reactive<Record<string,string>>({})
 async function scanTg(card: ParseCard) {
   const sid = card.tg_open?.sessionId
   if (!sid) return
   busyCard.value[card.id] = true
   try {
-    const res = await api.panRpc('tgScan', { sessionId: sid, kind: 'video', limit: 30 })
+    const res = await api.panRpc('tgScan', { sessionId: sid, kind: kinds[card.id] || 'video', limit: 30 })
     const items = (res?.items || res || []) as any[]
     tgItems[card.id] = items
-    tgSelected[card.id] = new Set(items.map((x: any) => Number(x.id)))
-    if (!items.length) showToast('该对话未扫描到视频媒体')
+    tgSelected[card.id] = new Set(items.map((x: any) => String(x.id)))
+    if (!items.length) showToast('该分类没有更多附件')
   } catch (e) {
     showToast((e as Error).message)
   } finally {
@@ -112,21 +137,23 @@ async function downloadTg(card: ParseCard) {
   if (!sid) return
   const items = tgItems[card.id] || card.tg_open?.items || []
   const sel = tgSelected[card.id]
-  const chosen = sel ? items.filter((x: any) => sel.has(Number(x.id))) : items
+  const chosen = sel ? items.filter((x: any) => sel.has(String(x.id))) : items
   if (!chosen.length) {
     showToast('请先扫描或勾选媒体')
     return
   }
   busyCard.value[card.id] = true
   try {
-    await api.panRpc('tgDownload', {
+    const result = await api.panRpc('tgDownload', {
       sessionId: sid,
       ids: chosen.map((x: any) => String(x.id)),
       saveDir: effectiveDir(card.id),
       platform: 'Telegram',
       owner: card.tg_open?.title || card.tg_open?.username || '',
     })
-    showToast(`已添加 ${chosen.length} 个 Telegram 媒体到下载队列`)
+    if (result.duplicate) return showToast('该批次已在队列中')
+    if (result.errors?.length) return showToast(result.errors.join(' · '))
+    showToast(`已添加 ${result.added?.length || 0} 个 Telegram 媒体到下载队列`)
   } catch (e) {
     showToast((e as Error).message)
   } finally {
@@ -294,7 +321,8 @@ function relatedTask(card: ParseCard) {
             </div>
           </div>
         </div>
-        <div v-if="panEntries(card).length > 1" class="file-tree">
+        <button v-if="directories[card.id]?.length" class="btn small" @click="browse(card)">返回上级</button>
+        <div v-if="panEntries(card).length" class="file-tree">
           <label v-for="e in panEntries(card)" :key="String(e.id || e.path || e.name)" class="file-row" style="cursor: pointer">
             <input
               type="checkbox"
@@ -302,7 +330,8 @@ function relatedTask(card: ParseCard) {
               @change="togglePanEntry(card, String(e.id || e.path || e.name))"
             />
             <span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-              {{ e.isDir ? '📁 ' : '' }}{{ e.name }}
+              <button v-if="e.isDir" class="btn small" @click.stop.prevent="browse(card, e.id)">📁 {{ e.name }}</button>
+              <template v-else>{{ e.name }}</template>
             </span>
             <span class="hint">{{ e.size ? fmtBytes(e.size) : '' }}</span>
           </label>
@@ -323,7 +352,10 @@ function relatedTask(card: ParseCard) {
               <span v-if="card.tg_open.username" class="hint">@{{ card.tg_open.username }}</span>
             </div>
             <div class="row">
-              <button class="btn" :disabled="busyCard[card.id]" @click="scanTg(card)">扫描频道媒体</button>
+              <select class="select" :value="kinds[card.id] || 'video'" @change="kinds[card.id]=($event.target as HTMLSelectElement).value; tgItems[card.id]=[]">
+                <option v-for="(label,key) in {video:'视频',photo:'照片',audio:'音乐',voice:'语音',file:'附件',gif:'动图',round:'视频消息'}" :key="key" :value="key">{{label}}</option>
+              </select>
+              <button class="btn" :disabled="busyCard[card.id]" @click="scanTg(card)">扫描媒体</button>
               <button class="btn primary" :disabled="busyCard[card.id]" @click="downloadTg(card)">下载媒体</button>
             </div>
             <div class="row" style="margin-top: 8px; gap: 6px">
@@ -347,13 +379,13 @@ function relatedTask(card: ParseCard) {
           >
             <input
               type="checkbox"
-              :checked="!tgSelected[card.id] || tgSelected[card.id].has(Number(it.id))"
+              :checked="!tgSelected[card.id] || tgSelected[card.id].has(String(it.id))"
               @change="
                 () => {
-                  if (!tgSelected[card.id]) tgSelected[card.id] = new Set((tgItems[card.id] || card.tg_open.items || []).map((x: any) => Number(x.id)))
+                  if (!tgSelected[card.id]) tgSelected[card.id] = new Set((tgItems[card.id] || card.tg_open.items || []).map((x: any) => String(x.id)))
                   const s = tgSelected[card.id]
-                  if (s.has(Number(it.id))) s.delete(Number(it.id))
-                  else s.add(Number(it.id))
+                  if (s.has(String(it.id))) s.delete(String(it.id))
+                  else s.add(String(it.id))
                 }
               "
             />

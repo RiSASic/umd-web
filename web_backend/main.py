@@ -222,7 +222,7 @@ class ParseIn(BaseModel):
 
 
 class DownloadVideoIn(BaseModel):
-    option_index: int = 0
+    option_index: int | None = None
     save_cover: bool | None = None
     save_subs: bool | None = None
     save_danmaku: bool | None = None
@@ -368,6 +368,8 @@ class PanRpcIn(BaseModel):
 
 
 _ALLOWED_PAN_METHODS = {
+    "stageNote",
+    "downloadNote",
     "openShare",
     "listDir",
     "listTree",
@@ -456,6 +458,23 @@ async def pan_rpc(payload: PanRpcIn):
         raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(400, str(e))
+
+
+class XunleiLogin(BaseModel):
+    key: str = Field(default="", max_length=32)
+    cookie: str = Field(default="", max_length=16384)
+    x: int | None = Field(default=None, ge=0, lt=1100)
+    y: int | None = Field(default=None, ge=0, lt=760)
+    cancel: bool = False
+
+
+@app.post("/api/pan/xunlei", dependencies=[Depends(auth.require_api)])
+async def xunlei_login(payload: XunleiLogin):
+    from . import xunlei
+    try:
+        return await xunlei.login(get_service().pan, **payload.model_dump())
+    except Exception:
+        raise HTTPException(400, "迅雷官网登录失败或已超时，请重新扫码") from None
 
 
 class PanQrStartIn(BaseModel):
@@ -596,6 +615,31 @@ def get_history(
         fp = it.get("filepath") or ""
         it["exists"] = bool(fp and os.path.isfile(fp))
     return {"items": items}
+
+
+class HistoryBatch(BaseModel):
+    tab: str = Field(pattern="^(downloads|parses)$")
+    action: str = Field(pattern="^(delete|move)$")
+    ids: list[int] = Field(min_length=1, max_length=500)
+    section_id: int | None = None
+
+
+@app.post("/api/history/batch", dependencies=[Depends(auth.require_api)])
+def history_batch(payload: HistoryBatch):
+    h = get_service().history
+    table = "parses" if payload.tab == "parses" else "downloads"
+    ids = list(set(payload.ids))
+    marks = ",".join("?" for _ in ids)
+    with h._lock, h.conn:
+        if payload.action == "delete":
+            # Never unlink media or expand a selection to other qualities.
+            cur = h.conn.execute(f"DELETE FROM {table} WHERE id IN ({marks})", ids)
+        else:
+            sid = payload.section_id
+            if sid is not None and not h.conn.execute("SELECT 1 FROM sections WHERE id=?", (sid,)).fetchone():
+                raise HTTPException(400, "分区不存在")
+            cur = h.conn.execute(f"UPDATE {table} SET section_id=? WHERE id IN ({marks})", [sid, *ids])
+        return {"affected": cur.rowcount}
 
 
 @app.delete("/api/history/{row_id}", dependencies=[Depends(auth.require_api)])

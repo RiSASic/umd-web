@@ -17,6 +17,10 @@ fi
 COMPOSE_FILE="${UMD_COMPOSE_FILE:-$PROJ_DIR/compose.yaml}"
 DATA_DIR="${UMD_DATA_DIR:-$PROJ_DIR/data}"
 [[ "$DATA_DIR" != /* ]] && DATA_DIR="$PROJ_DIR/$DATA_DIR"
+compose_args=(-f "$COMPOSE_FILE")
+if [[ "${UMD_HOST_NETWORK:-0}" == 1 ]]; then
+    compose_args+=(-f "$PROJ_DIR/compose.hostnet.yaml")
+fi
 PORT="${UMD_PORT:-8090}"
 BUILD_MODE=0
 [ "${1:-}" = "--build" ] && BUILD_MODE=1
@@ -35,14 +39,14 @@ fi
 cd "$PROJ_DIR"
 if [ "$BUILD_MODE" = "1" ]; then
     echo "[umd-web] 2/4 Building local image..."
-    docker compose -f "$COMPOSE_FILE" -f "$PROJ_DIR/compose.build.yaml" build umd-web
+    docker compose "${compose_args[@]}" -f "$PROJ_DIR/compose.build.yaml" build umd-web
     echo "[umd-web] 3/4 Restarting umd-web..."
-    docker compose -f "$COMPOSE_FILE" -f "$PROJ_DIR/compose.build.yaml" up -d umd-web
+    docker compose "${compose_args[@]}" -f "$PROJ_DIR/compose.build.yaml" up -d umd-web
 else
-    echo "[umd-web] 2/4 Pulling configured image (${UMD_IMAGE:-ghcr.io/risasic/umd-web:0.1.0})..."
-    docker compose -f "$COMPOSE_FILE" pull umd-web
+    echo "[umd-web] 2/4 Pulling configured image (${UMD_IMAGE:-ghcr.io/risasic/umd-web:0.2.0})..."
+    docker compose "${compose_args[@]}" pull umd-web
     echo "[umd-web] 3/4 Restarting umd-web..."
-    docker compose -f "$COMPOSE_FILE" up -d umd-web
+    docker compose "${compose_args[@]}" up -d umd-web
 fi
 
 echo "[umd-web] 4/4 Waiting for health check on port $PORT..."

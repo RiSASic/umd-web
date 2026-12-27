@@ -3,5 +3,5 @@ from __future__ import annotations
 
 from app import APP_VERSION as UPSTREAM_VERSION
 
-UMD_WEB_VERSION = "0.1.0"
+UMD_WEB_VERSION = "0.2.0"
 UPSTREAM_REPO = "https://github.com/MoyerZhang-Claude/link-downloader"

@@ -38,14 +38,14 @@ from .tg_hub import TgHubAdapter
 
 # 复用上游 pan.py 的网盘/磁力链接识别规则（不引入 PySide6）
 _PAN_URL_RE = re.compile(
-    r"^(?:https?://(?:(?:pan|yun)\.baidu\.com/(?:s/|p/s/|share/|wap/)|pan\.quark\.cn/s/"
+    r"^(?:https?://(?:(?:pan|yun)\.baidu\.com/(?:s/|p/s/|share/|wap/)|drive\.uc\.cn/s/|pan\.quark\.cn/s/|pan\.xunlei\.com/s/"
     r"|(?:www\.)?(?:123pan\.com|123pan\.cn|123684\.com|123865\.com|123912\.com|123592\.com)/s/"
     r"|\d+\.share\.123pan\.cn/|mega\.(?:nz|co\.nz|io)/|(?:www\.)?mypikpak\.(?:com|net)/s/)"
     r"|magnet:\?|https?://[^?#\s]+\.torrent(?:[?#]|$))",
     re.I,
 )
 _PAN_TEXT_RE = re.compile(
-    r"(?:pan|yun)\.baidu\.com/|pan\.quark\.cn/s/|123pan\.c(?:om|n)|123684\.com|123865\.com|123912\.com|123592\.com"
+    r"(?:pan|yun)\.baidu\.com/|drive\.uc\.cn/s/|pan\.quark\.cn/s/|pan\.xunlei\.com/s/|123pan\.c(?:om|n)|123684\.com|123865\.com|123912\.com|123592\.com"
     r"|mega\.(?:nz|co\.nz|io)/|mypikpak\.(?:com|net)/s/|magnet:\?|\.torrent\b",
     re.I,
 )
@@ -53,6 +53,8 @@ _MAGNET_RE = re.compile(r"magnet:\?[^\s\"'<>，。；！？、（）【】《》
 
 PAN_PROVIDERS = {
     "baidu": "百度网盘",
+    "uc": "UC网盘",
+    "xunlei": "迅雷云盘",
     "quark": "夸克网盘",
     "pan123": "123云盘",
     "mega": "Mega",
@@ -285,6 +287,7 @@ class WebAppService:
             return
         self._started = True
         self.bus.bind_loop(loop)
+        self.pan.loop = loop
         self.tg_downloads.bind_loop(loop)
         core.OUTBOUND_POLICY_FN = outbound.resolve_for_url
         self.log("info", f"UMD Web (link-downloader v{APP_VERSION}) 启动中，数据目录：{DATA}")
@@ -481,6 +484,8 @@ class WebAppService:
         if has_pan_link(text) and self.pan.alive:
             try:
                 detected = self.pan.call("detect", {"text": text}, timeout=10)
+                if isinstance(detected, dict):
+                    detected = detected.get("shares") or []
                 if isinstance(detected, list):
                     pan_links = detected
             except Exception as e:
@@ -685,7 +690,7 @@ class WebAppService:
     def _open_pan_card(self, card_id: str, link: dict[str, Any], passcode: str = "") -> None:
         lnk = dict(link)
         if passcode:
-            lnk["passcode"] = passcode
+            lnk["pwd"] = passcode
         try:
             params: dict[str, Any] = {"link": lnk}
             if passcode:
@@ -697,7 +702,7 @@ class WebAppService:
                 prov = lnk.get("provider") or ""
                 self.history.add_parse(
                     history.PAN,
-                    f"{prov}:{lnk.get('shareId') or lnk.get('url')}",
+                    f"{prov}:{lnk.get('id') or lnk.get('url')}",
                     title,
                     PAN_PROVIDERS.get(prov, prov),
                     "",
@@ -759,7 +764,7 @@ class WebAppService:
     def start_video_download(
         self,
         card_id: str,
-        option_index: int = 0,
+        option_index: int | None = None,
         save_cover: bool | None = None,
         save_subs: bool | None = None,
         save_danmaku: bool | None = None,
@@ -774,6 +779,13 @@ class WebAppService:
             video: core.ParsedVideo = card["_video_obj"]
         if not video.options:
             raise ValueError("该视频没有可用的清晰度选项")
+        if option_index is None:
+            cap = self.settings.default_quality
+            choices = [(i, opt.res) for i, opt in enumerate(video.options) if opt.kind == 'video' and opt.res]
+            below = [(i, h) for i, h in choices if h <= cap]
+            option_index = 0
+            if cap and choices:
+                option_index = (max if below else min)(below or choices, key=lambda pair: pair[1])[0]
         idx = max(0, min(option_index, len(video.options) - 1))
         option = video.options[idx]
         s = self.settings
@@ -1294,6 +1306,8 @@ class WebAppService:
         for k, v in patch.items():
             if k not in valid_fields:
                 continue
+            if k == "default_quality" and (type(v) is not int or v not in (0, 360, 480, 720, 1080, 1440, 2160, 4320)):
+                raise ValueError("默认清晰度无效")
             if k == "download_dir":
                 resolved = storage.resolve_authorized_dir(str(v or ""), create=True)
                 v = str(resolved)

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -15,9 +16,11 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.history import History
 from web_backend import auth, crypto
 from web_backend.integrations import api
 from web_backend.integrations.db import Database, unseal
+from web_backend.integrations.service import Hub
 from web_backend.integrations.sinks import Failure
 from web_backend.postprocess import nodes
 
@@ -267,6 +270,92 @@ class Nodes(unittest.TestCase):
             lambda n: None,
             lambda: False,
         )
+
+    def test_register_and_archive_worker_output(self):
+        dbpath = self.root / "history.db"
+        History(str(dbpath)).conn.close()
+        service = SimpleNamespace(settings=SimpleNamespace(download_dir=str(self.root)))
+        hub = service.integrations = Hub(service, dbpath)
+        destination = self.root / "dest"
+        with (
+            patch.dict(os.environ, UMD_ALLOWED_DOWNLOAD_ROOTS=str(self.root)),
+            patch.object(api, "get_service", return_value=service),
+        ):
+            processor = self.add(
+                "processors",
+                auth_header={"Authorization": "Bearer worker-secret"},
+                output_subdir="processed",
+            )
+            tid = api.target(
+                api.Target(name="out", type="local", base_url=str(destination))
+            )
+            api.rule(
+                api.Rule(
+                    name="txt", target_id=tid, match_ext="txt", path_template="{site}"
+                )
+            )
+            hub.db.save(
+                "webhook_actions",
+                {
+                    "enabled": 1,
+                    "events_json": json.dumps(
+                        ["postprocess.completed", "archive.completed"]
+                    ),
+                },
+            )
+            inputs = []
+            for name in ("one", "two"):
+                file = self.root / (name + ".mp4")
+                file.write_bytes(b"input")
+                inputs.append(
+                    hub.db.save(
+                        "downloads",
+                        {
+                            "vkey": name,
+                            "title": name,
+                            "platform": "site",
+                            "filepath": str(file),
+                            "size": 5,
+                            "ts": 1,
+                        },
+                    )
+                )
+            key = hub.db.issue("write", ["tasks:write"])["key"]
+            response = self.client.post(
+                f"/api/v1/media/{inputs[0]}/postprocess",
+                json={
+                    "input_ids": inputs,
+                    "job_type": "external_worker",
+                    "processor_id": processor,
+                },
+                headers={"X-API-Key": key},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            jid = response.json()["id"]
+            hub.media.execute(hub.db.one("SELECT * FROM media_jobs WHERE id=?", jid))
+            done = hub.db.one("SELECT * FROM media_jobs WHERE id=?", jid)
+            self.assertEqual(done["status"], "completed", done["error_msg"])
+            self.assertEqual(
+                [f["metadata"]["title"] for f in self.s.job["input_files"]],
+                ["one", "two"],
+            )
+            (hid,) = json.loads(done["output_task_ids_json"])
+            self.assertEqual(hub.history(hid)["file_path"], str(self.root / "out.txt"))
+            job = hub.db.one("SELECT * FROM archive_jobs WHERE history_id=?", hid)
+            hub.process(
+                job, api.target_row(tid), hub.db.one("SELECT * FROM integration_limits")
+            )
+            self.assertEqual((destination / "site" / "out.txt").read_text(), "result")
+            self.assertEqual(
+                [
+                    e["event"]
+                    for e in hub.db.rows(
+                        "SELECT event FROM action_deliveries ORDER BY id"
+                    )
+                ],
+                ["postprocess.completed", "archive.completed"],
+            )
+            self.assertFalse(list(self.root.glob(".umd-*")))
 
     def test_poll(self):
         self.assertEqual(self.worker()[0].read_text(), "result")

@@ -19,6 +19,11 @@ log = logging.getLogger(__name__)
 DUMP = json.dumps
 FIELDS = (
     "event",
+    "output_type",
+    "output_files",
+    "job_type",
+    "error_msg",
+    "remote_ref",
     "task_id",
     "title",
     "site",
@@ -37,6 +42,8 @@ def render(body, ctx):
         return {k: render(v, ctx) for k, v in body.items()}
     if isinstance(body, list):
         return [render(v, ctx) for v in body]
+    if body == "{{output_files}}":
+        return ctx.get("output_files", [])
     if isinstance(body, str):
         return re.sub(
             r"{{(\w[\w-]*)}}",
@@ -88,6 +95,9 @@ class Hub:
         self.lock = threading.Lock()
         self.enqueue_lock = threading.Lock()
         self.active = {}
+        from ..postprocess.engine import Engine
+
+        self.media = Engine(self)
 
     @staticmethod
     def signature(t):
@@ -128,6 +138,7 @@ class Hub:
         self.db.run("DELETE FROM integration_resume")
 
     def start(self):
+        self.media.recover()
         interrupted = self.db.rows(
             "SELECT context_json,remote_path FROM archive_jobs WHERE status IN ('UPLOADING','REMOTE_TRANSFERRING','VERIFYING')"
         )
@@ -152,6 +163,8 @@ class Hub:
         self.stop.set()
         if hasattr(self, "writer"):
             self.writer.join(timeout=3)
+            for worker in list(self.media.active.values()):
+                worker.join(timeout=2)
 
     def loop(self):
         while not self.stop.is_set() or not self.events.empty():
@@ -162,6 +175,7 @@ class Hub:
                     pass
                 if not self.stop.is_set():
                     self.schedule()
+                    self.media.schedule()
             except Exception as e:
                 log.warning("integration event: %s", error(e))
 
@@ -278,12 +292,21 @@ class Hub:
         )
         task = self.task(tid)
         if status == "done":
-            self.emit("download.completed", self.context(task))
+            if not ctx.get("derived"):
+                self.emit("download.completed", self.context(task))
             try:
+                if not ctx.get("derived") and self.media.automatic(task):
+                    return
+                if not ctx.get("auto_archive", True):
+                    return
                 self.archive(task, ctx.get("target_id"), ctx.get("rule_id"), auto=True)
             except (Failure, OSError, ValueError) as exc:
                 self.emit("archive.failed", self.context(task))
                 log.warning("Archive planning failed: %s", error(exc))
+        elif (
+            status == "unsupported" and hid and self.media.rule(task).get("enable_cbz")
+        ):
+            self.media.automatic(task)
         elif status == "failed":
             self.emit("download.failed", self.context(task))
 
@@ -381,6 +404,10 @@ class Hub:
             raise Failure("原文件已更换")
         if not t["size"] or t["size"] != p.stat().st_size:
             raise Failure("源文件大小不一致")
+        if self.media.rule(t).get("include_sidecars_in_archive"):
+            from ..postprocess.bundle import snapshot
+
+            ctx["bundle"] = snapshot(p)
         dest = path_join(
             a["default_path"], folder(r.get("path_template", ""), ctx), p.name
         )
@@ -517,6 +544,10 @@ class Hub:
                     sink.wait(remote)
             update(status="VERIFYING")
             sink.verify(dest, j["file_size"])
+            if ctx.get("bundle"):
+                from ..postprocess.bundle import transfer
+
+                transfer(ctx["bundle"], src, dest, sink, policy, progress)
             if fingerprint(src) != j["fingerprint"]:
                 raise Failure("上传期间源文件变化")
             url = a["public_url"].rstrip("/") + quote(dest) if a["public_url"] else ""
@@ -661,6 +692,12 @@ class Hub:
         ]
         today = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
         return dict(
+            postprocess_running=self.db.one(
+                "SELECT count(*) n FROM media_jobs WHERE status IN ('running','publishing','cancelling')"
+            )["n"],
+            postprocess_failed=self.db.one(
+                "SELECT count(*) n FROM media_jobs WHERE status='failed'"
+            )["n"],
             downloading=len(active),
             queued=sum(t["status"] == "queued" for t in tasks),
             completed_today=self.db.one(

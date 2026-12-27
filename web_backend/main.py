@@ -1266,6 +1266,7 @@ async def tg_hub_download(payload: TgHubDownloadIn):
             created.append(task)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    svc.integrations.media.bind_images(created)
     return {"tasks": created, "dedup_count": dedup_count}
 
 
@@ -1314,6 +1315,7 @@ async def tg_public_download(payload: TgPublicDownloadIn):
             created.append(task)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    svc.integrations.media.bind_images(created)
     return {"tasks": created, "dedup_count": dedup_count}
 
 

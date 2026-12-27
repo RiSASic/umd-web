@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -55,6 +55,8 @@ class Mock(BaseHTTPRequestHandler):
         elif self.path == "/api/fs/mkdir":
             s.dirs.append(payload["path"])
         elif self.path == "/api/fs/get":
+            if hasattr(s, "files"):
+                s.length = s.files.get(payload["path"], 0)
             if not s.length:
                 code = 404
             else:
@@ -74,6 +76,8 @@ class Mock(BaseHTTPRequestHandler):
         s = self.server
         s.puts.append(self.headers)
         s.length = len(self.rfile.read(int(self.headers["Content-Length"])))
+        if hasattr(s, "files"):
+            s.files[unquote(self.headers.get("File-Path", self.path))] = s.length
         self.reply(data={"code": 200, "data": {"task": {"id": "42"}}})
 
     def do_MKCOL(self):
@@ -81,6 +85,8 @@ class Mock(BaseHTTPRequestHandler):
         self.reply(201)
 
     def do_HEAD(self):
+        if hasattr(self.server, "files"):
+            self.server.length = self.server.files.get(unquote(self.path), 0)
         self.reply(200 if self.server.length else 404, length=self.server.length)
 
 
@@ -108,7 +114,7 @@ class Integration(unittest.TestCase):
         )
         self.h = self.svc.integrations = Hub(self.svc, path)
         self.db = Database(path)
-        self.assertEqual(self.db.one("pragma user_version")["user_version"], 12)
+        self.assertEqual(self.db.one("pragma user_version")["user_version"], 13)
         self.assertTrue(self.db.one("SELECT 1 FROM sections WHERE name='test'"))
         p = patch.object(api, "get_service", return_value=self.svc)
         p.start()
@@ -252,6 +258,48 @@ class Integration(unittest.TestCase):
             self.db.one("SELECT * FROM integration_limits"),
         )
         return self.db.one("SELECT * FROM archive_jobs WHERE id=?", job["id"])
+
+    def bundle(self, kind):
+        self.s.files = {}
+        self.db.save(
+            "postprocess_rules",
+            dict(enabled=1, match_ext="mp4", include_sidecars_in_archive=1),
+        )
+        for suffix in (".nfo", ".zh.srt", ".md"):
+            self.file.with_suffix(suffix).write_text(suffix)
+        self.setup_sink(kind, "keep")
+        j = self.process()
+        self.assertEqual(j["status"], "COMPLETED", j["error_msg"])
+        if kind == "local":
+            for suffix in (".nfo", ".zh.srt", ".md"):
+                self.assertEqual(
+                    (
+                        self.dest / "a/site/artist" / self.file.with_suffix(suffix).name
+                    ).read_text(),
+                    suffix,
+                )
+        else:
+            self.assertEqual(sorted(self.s.files.values()), [3, 4, 7, 350000])
+
+    def test_bundle_openlist(self):
+        self.bundle("openlist")
+
+    def test_bundle_webdav(self):
+        self.bundle("webdav")
+
+    def test_bundle_local(self):
+        self.bundle("local")
+
+    def test_changed_bundle_blocks_deletion(self):
+        self.db.save(
+            "postprocess_rules", dict(enabled=1, include_sidecars_in_archive=1)
+        )
+        f = self.file.with_suffix(".nfo")
+        f.write_bytes(b"old")
+        self.setup_sink("local")
+        f.write_bytes(b"new data")
+        self.assertEqual(self.process()["status"], "ARCHIVE_FAILED")
+        self.assertTrue(self.file.exists())
 
     def test_openlist(self):
         self.setup_sink("openlist")

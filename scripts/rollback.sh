@@ -28,11 +28,11 @@ fi
 
 if [ -n "$BACKUP_ARCHIVE" ]; then
     echo "[umd-web] Restoring backup archive before rollback: $BACKUP_ARCHIVE"
-    "$PROJ_DIR/scripts/restore.sh" "$BACKUP_ARCHIVE" --force
+    UMD_RESTORE_NO_START=1 "$PROJ_DIR/scripts/restore.sh" "$BACKUP_ARCHIVE" --force
 fi
 
 echo "[umd-web] Starting umd-web with rollback image: $TARGET_IMAGE"
-UMD_IMAGE="$TARGET_IMAGE" docker compose "${compose_args[@]}" up -d --no-build umd-web
+UMD_IMAGE="$TARGET_IMAGE" docker compose "${compose_args[@]}" up -d --no-build --no-deps --pull never umd-web
 
 for _ in $(seq 1 15); do
     if curl -fs "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then

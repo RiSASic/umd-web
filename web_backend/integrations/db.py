@@ -8,6 +8,7 @@ import time
 from contextlib import contextmanager
 
 from app import secure_store
+from ..postprocess.schema import SCHEMA as MEDIA_SCHEMA
 
 SCOPES = ("stats:read", "tasks:read", "tasks:write", "archive:write")
 EVENTS = (
@@ -15,6 +16,9 @@ EVENTS = (
     "download.failed",
     "archive.completed",
     "archive.failed",
+    "postprocess.completed",
+    "postprocess.failed",
+    "delegation.submitted",
 )
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_keys(
@@ -71,12 +75,12 @@ class Database:
         self.path = str(path)
         with self.tx() as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (11, 12):
+            if version not in (11, 12, 13):
                 raise RuntimeError(f"Unexpected history schema {version}")
-            for stmt in SCHEMA.split(";"):
+            for stmt in (SCHEMA + MEDIA_SCHEMA).split(";"):
                 if stmt.strip():
                     c.execute(stmt)
-            c.execute("PRAGMA user_version=12")
+            c.execute("PRAGMA user_version=13")
 
     @contextmanager
     def tx(self, write=True):

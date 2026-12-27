@@ -114,6 +114,14 @@ class Archive(Model):
 
 
 class Task(Link, Archive):
+    url: str = Field("", max_length=8192)
+    delegate: bool | None = None
+    downloader_id: int | None = Field(None, ge=1)
+    category: str = ""
+    tags: str = ""
+    save_path: str = ""
+    title: str = ""
+    torrent_base64: str = Field("", max_length=14000000)
     quality: str = Field("default", pattern=r"^(default|best|audio|\d{2,4}p)$")
     audio_only: bool = False
     partition_id: int | None = Field(None, ge=1)
@@ -376,6 +384,8 @@ class Summary(Model):
     archive_uploading: int
     archive_failed: int
     disk_free_bytes: int
+    postprocess_running: int
+    postprocess_failed: int
 
 
 @public.get("/stats/summary", summary="stats:read or admin session")
@@ -433,6 +443,30 @@ def submit(p: Task, scopes=Depends(guard("tasks:write"))) -> Submitted:
     if (p.target_id or p.rule_id) and "archive:write" not in scopes:
         raise HTTPException(403, "archive:write")
     choice(p)
+    if p.delegate is not False and (
+        p.delegate
+        or p.downloader_id
+        or p.torrent_base64
+        or p.url.lower().startswith("magnet:")
+        or p.url.split("?")[0].lower().endswith(".torrent")
+    ):
+        from ..postprocess.nodes import delegate
+
+        payload = p.model_dump(
+            include={
+                "url",
+                "downloader_id",
+                "title",
+                "category",
+                "save_path",
+                "tags",
+                "torrent_base64",
+            }
+        )
+        result = delegate(hub(), payload, optional=not (p.delegate or p.downloader_id))
+        if result:
+            return dict(id=f"delegated-{result['id']}", status="submitted")
+    require(p.url and not p.torrent_base64, "未选择可用下载器")
     if p.target_id:
         a = target_row(p.target_id)
         require(
@@ -489,6 +523,11 @@ def tasks(limit: int = 50, offset: int = 0, _=Depends(guard("tasks:read"))) -> P
 
 @public.get("/tasks/{id}", summary="tasks:read")
 def task(id: str, _=Depends(guard("tasks:read"))) -> Snapshot:
+    if id.startswith("delegated-") and id[10:].isdigit():
+        row = db().one("SELECT title,status FROM delegated_tasks WHERE id=?", id[10:])
+        if not row:
+            raise HTTPException(404, "委托不存在")
+        return view(dict(row, id=id, site="delegated"))
     item = hub().task(id) or {}
     item.update(next((t for t in hub().live() if t["id"] == id), {}))
     if not item:
@@ -520,5 +559,9 @@ def install(app):
     async def failure(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    if not any(r.path == "/api/v1/media/jobs" for r in public.routes):
+        from ..postprocess.api import install as install_media
+
+        install_media(admin, public, guard, hub)
     app.include_router(public)
     app.include_router(admin)

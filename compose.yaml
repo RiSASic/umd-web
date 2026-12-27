@@ -14,6 +14,8 @@ services:
     environment:
       - TZ=${TZ:-UTC}
       - UMD_PORT=${UMD_PORT:-8090}
+      - UMD_CALLBACK_BASE_URL=${UMD_CALLBACK_BASE_URL:-}
+      - UMD_FFMPEG_THREADS=${UMD_FFMPEG_THREADS:-2}
       - TMPDIR=/work
       - TEMP=/work
       - TMP=/work

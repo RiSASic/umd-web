@@ -259,7 +259,7 @@ jobs:
           body: |
             ## UMD-Web ${{ steps.meta.outputs.tag }}
 
-            Self-hosted Docker Web media & cloud-drive downloader based on [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) (`v2.8.1`).
+            Self-hosted Docker Web media & cloud-drive downloader based on [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) (`v2.9.7`).
 
             ### Container Images (GHCR)
             - **Main image (`linux/amd64`, `linux/arm64`)**:

@@ -3,18 +3,63 @@
 All notable changes to **UMD-Web** are documented in this file.
 UMD-Web uses its own semantic version (`v0.x.y`) while explicitly tracking the upstream [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) baseline.
 
+---
+
 ## [v0.2.0] - 2026-12-27
 
-Based on link-downloader v2.9.7 (`19d30db`).
+**Upstream baseline / 上游基线**: `MoyerZhang-Claude/link-downloader` `v2.9.7` (`19d30db`)
 
-- Stage 2 adds queued FFmpeg merge and trim, quality diagnostics, NFO, CBZ, transcript export and verified archive bundles. 新增合并、裁剪、画质诊断、媒体附件、图集打包和字幕导出。
-- Added a provider-neutral worker contract, qBittorrent / Aria2 delegation and three lifecycle events. 新增外部处理器、下载委托及事件。Schema 13 adds tables without rewriting Stage 1 rows. Rolling back to Stage 1 requires a compatible snapshot.
-- Added [scoped REST access, OpenAPI, telemetry and HTTP actions](docs/INTEGRATIONS.md). Keys are shown once. Action secrets and storage credentials use the existing AES-256-GCM key.
-- Added OpenList, WebDAV and local archive jobs with routing, rate limits, remote verification, archive-only retries and library links. Web schema 12 extends schema 11 without rewriting existing records.
-- Enabled init and 512 MiB shared memory for Chromium in Compose. No version change or third-party service configuration is required.
-- Added UC and Xunlei share navigation, encrypted login state and temporary transfer prompts.
-- Added Qishui metadata, Telegram private attachments, history batch operations and resolution preferences.
-- Updated Bilibili and Kuaishou parsing, stream recovery and fragment merging. SQLite schema 11 adds two drive sections and a source-specific key for generic pages.
+### Highlights / 版本亮点
+- **上游 v2.9.7 核心同步 / Upstream v2.9.7 Sync**: UC & Xunlei cloud drives with encrypted login and temporary transfer prompts, Qishui Music metadata & lyrics embedding, Telegram private chat filtering & batch attachments, default quality preferences, and history multi-select batch operations.
+- **协议中立开放联动底座 / Protocol-Neutral Integration Hub**: Scoped REST API keys (`tasks:read`, `tasks:write`, `archive:write`, `stats:read`), OpenAPI 3.1 schema (`/api/v1/openapi.json`), privacy-safe Homepage telemetry (`/api/v1/stats/summary`), and event-driven HTTP Actions (Jellyfin / Komga / n8n / Bark presets).
+- **可插拔归档流水线 / Pluggable Archive Pipeline**: OpenList Native, WebDAV, and Local storage targets with priority routing, remote verification before optional source deletion (`delete_after_verify`), sidecar bundling, and archive-only retries.
+- **内置媒体工具箱与后处理 / Built-In Media Toolbox & Post-Processing**: Queued FFmpeg lossless/re-encoded merge and keyframe/exact trim, stream quality diagnostics, Jellyfin NFO / poster / subtitle sidecars, Komga CBZ packaging, Markdown/TXT transcript export, External Processor Plugin contract, and qBittorrent / Aria2 delegation.
+- **容器稳定性与统一视觉 / Container Hardening & Unified UI**: `init: true`, `shm_size: 512m` for Chromium stability, non-root UID 1000, and unified Light / Dark / OLED themes across desktop and mobile.
+
+### Added / 新增
+- **Cloud Drives & Extractors**:
+  - UC & Xunlei share subfolder navigation, AES-256-GCM encrypted login state, ephemeral Chromium session for Xunlei, and temporary transfer / quota prompts.
+  - Qishui Music single downloads with embedded title, artist, album, and lyrics, plus member preview labeling.
+  - Telegram private chat filtering and batch attachment selection.
+  - Global default resolution preference and Media Library multi-select (batch move section, record-only delete).
+- **Integrations & REST API (SQLite Schema 12)**:
+  - Scoped API keys (shown once, stored as prefix + SHA-256 hash) and `/api/v1/openapi.json`.
+  - `GET /api/v1/stats/summary` for Homepage `customapi` widgets without leaking titles, paths, or credentials.
+  - OpenList Native (chunked PUT + async task polling + `fs/get` verification), WebDAV, and Local (`copy` / `hardlink` / `move`) archive targets, routing rules, rate limits, and archive-only retries.
+  - Event-driven HTTP Actions with Jellyfin, Komga, n8n, and Bark presets, SSRF/LAN opt-in guardrails, and exponential backoff delivery history.
+- **Media Toolbox, Post-Processing & Delegation (SQLite Schema 13)**:
+  - Multi-clip drag-reorder FFmpeg merge (lossless stream copy or confirmed normalization) and single-clip keyframe/exact trim with bounded worker queue and `UMD_FFMPEG_THREADS`.
+  - Stream quality diagnostics on parse cards (resolution, codec, bitrate, stream layout, account hints).
+  - Standard sidecar processors: Jellyfin `.nfo`/poster/subtitles, Komga `.cbz` (`ComicInfo.xml`), and `.md`/`.txt` transcript export, with synchronized sidecar archiving.
+  - Protocol-neutral External Processor Plugin contract (shared volume + one-time callback token or polling) and `postprocess.completed`, `postprocess.failed`, `delegation.submitted` events.
+  - qBittorrent & Aria2 magnet/torrent delegation from Web UI and `POST /api/v1/delegate`.
+
+### Changed & Fixed / 改进与修复
+- Synced upstream Bilibili / Kuaishou parsing, stream recovery, overseas proxy routing, and fragment merging.
+- Enabled `init: true` and `shm_size: 512m` in `compose.yaml` and `compose.build.yaml` to prevent zombie processes and Chromium `/dev/shm` crashes.
+- Aligned integration settings, media tool modals, and archive action menus with native UMD controls across all 6 viewport × theme combinations (Desktop/Mobile × Light/Dark/OLED).
+- SQLite schema automatically migrates incrementally (`10 → 11 → 12 → 13`) without rewriting existing history rows.
+
+### Upgrade Guide from v0.1.0 / 从 v0.1.0 升级指南
+1. **先执行在线热备 / Back up before upgrading**:
+   ```bash
+   ./scripts/backup.sh
+   ```
+   *(Default backup covers SQLite DB, config, and encrypted secrets; media files are excluded by default.)*
+2. **同步最新 `compose.yaml` 与镜像标签 / Sync `compose.yaml` & image tag**:
+   - Ensure `compose.yaml` includes `init: true` and `shm_size: 512m` under `services.umd-web`.
+   - Update `UMD_IMAGE=ghcr.io/risasic/umd-web:0.2.0` in `.env`.
+   - If you use host networking (`compose.hostnet.yaml`), set `UMD_HOST_NETWORK=1` in `.env` so `upgrade.sh` and `rollback.sh` preserve host mode.
+3. **启动并自动迁移 / Start & auto-migrate**:
+   - Keep your existing `./data` volume and `./data/secrets/master.key`.
+   - Run `./scripts/upgrade.sh` (or `docker compose up -d`). On first boot, UMD-Web automatically upgrades SQLite to **Schema 13** without enabling any external integrations by default.
+4. **回滚说明 / Rollback note**:
+   - Rolling back from `v0.2.0` (Schema 13) to `v0.1.0` requires restoring the pre-upgrade backup:
+     ```bash
+     ./scripts/rollback.sh umd-web:rollback ./data/backups/umd-web-backup-YYYYMMDD-HHMMSS.tar.gz
+     ```
+
+---
 
 ## [v0.1.0] - 2026-12-15
 

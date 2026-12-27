@@ -16,7 +16,7 @@
    - 检查目标部署目录（默认 ~/umd-web，如我指定了其他目录则按指定路径执行）所在磁盘剩余空间。
 2. 下载官方编排与配置模板：
    - 从 https://github.com/RiSASic/umd-web/releases/latest 或 main 分支下载 `compose.yaml` 和 `.env.example`，复制为 `.env`。
-   - 不要修改镜像来源，默认使用 `ghcr.io/risasic/umd-web:0.1.0`（支持 Linux AMD64 / ARM64）。
+   - 不要修改镜像来源，默认使用 `ghcr.io/risasic/umd-web:0.2.0`（支持 Linux AMD64 / ARM64）。
 3. 数据目录与非特权权限：
    - 在部署目录下创建 `data`、`downloads`、`runtime` 目录，并确认 UID 1000（容器内 `umd` 用户）具备读写权限（若当前用户非 UID 1000，则执行 `chown -R 1000:1000`）。
 4. 安全初始化（必须遵守）：
@@ -46,7 +46,7 @@ Follow these steps and safety rules strictly:
    - Check whether port 8090 (or my custom port) is free; if occupied, ask me before choosing another port.
 2. Fetch official Compose & environment files:
    - Download `compose.yaml` and `.env.example` from https://github.com/RiSASic/umd-web (latest release or `main`), and copy `.env.example` to `.env`.
-   - Use the official GHCR multi-arch image (`ghcr.io/risasic/umd-web:0.1.0`, supports Linux AMD64 & ARM64).
+   - Use the official GHCR multi-arch image (`ghcr.io/risasic/umd-web:0.2.0`, supports Linux AMD64 & ARM64).
 3. Prepare persistent directories for UID 1000:
    - Create `data`, `downloads`, and `runtime` directories and ensure they are writable by UID 1000 (`umd` non-root user inside the container).
 4. Security hardening:

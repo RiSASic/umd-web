@@ -74,3 +74,8 @@ web_frontend/dist/
 /secrets/
 *.session
 *.session-journal
+
+# Local workspace index & lint caches
+INDEX.md
+WORKLOG.md
+.ruff_cache/

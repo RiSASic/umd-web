@@ -317,9 +317,6 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
             <div><b>{{ source[1] }}</b><div class="hint">粘贴{{ source[2] }}后开始解析</div></div>
             <button v-if="source[0] !== 'bt' && source[0] !== 'telegram'" class="btn" @click="settings(source[0])">{{ source[1] }} 账号设置</button>
           </div>
-          <div class="row" style="justify-content:flex-end;margin-bottom:8px">
-            <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
-          </div>
           <!-- 无解析卡片时展示 Claude 风格居中问候与大输入框 -->
           <div v-if="!store.cards.length" class="hero-home">
             <div class="hero-greeting">
@@ -327,8 +324,8 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
               <h1 class="serif">{{ store.greeting }}</h1>
             </div>
 
-            <div class="composer-wrap desktop-composer">
-              <div class="composer-box">
+            <div class="composer-wrap">
+              <div class="composer-box desktop-composer">
                 <textarea
                   v-model="inputText"
                   class="composer-input"
@@ -366,7 +363,8 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
                 </div>
               </div>
               <div class="composer-sub">
-                <span>支持抖音 / B站 / YouTube / X / 百度·夸克·123·Mega·PikPak / BT 磁力 / Telegram</span>
+                <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
+                <span class="desktop-composer">支持抖音 / B站 / YouTube / X / 百度·夸克·123·Mega·PikPak / BT 磁力 / Telegram</span>
                 <button class="btn small" @click="store.settingsOpen = true; store.settingsTab = 'download'">下载设置</button>
               </div>
             </div>
@@ -380,6 +378,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
                 <span class="tag">{{ store.cards.length }}</span>
               </div>
               <div class="row">
+                <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
                 <button class="btn primary small" @click="downloadAllCards">全部下载</button>
                 <button class="btn small" @click="clearAllCards">清空</button>
               </div>

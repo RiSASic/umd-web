@@ -5,7 +5,15 @@ import { api, fmtBytes, fmtTime } from '../../api'
 import { showToast, store } from '../../store'
 const root = '/api/integrations/'
 const scopes = ['stats:read', 'tasks:read', 'tasks:write', 'archive:write']
-const events = ['download.completed', 'download.failed', 'archive.completed', 'archive.failed', 'postprocess.completed', 'postprocess.failed', 'delegation.submitted']
+const events = [
+  'download.completed',
+  'download.failed',
+  'archive.completed',
+  'archive.failed',
+  'postprocess.completed',
+  'postprocess.failed',
+  'delegation.submitted',
+]
 const cfg = ref<any>(),
   jobs = ref<any[]>([]),
   selected = ref<number[]>([])
@@ -157,25 +165,33 @@ function changeType() {
 </script>
 <template>
   <div class="hub" v-if="cfg">
-    <div class="row">
+    <div class="hub-nav" role="navigation" aria-label="联动设置">
       <button
         v-for="(label, id) in tabs"
         :key="id"
-        class="btn small"
-        :class="{ primary: section === id }"
+        class="nav-item"
+        :aria-current="section === id ? 'page' : undefined"
+        :class="{ active: section === id }"
         @click="openTab(String(id))"
       >
         {{ label }}
       </button>
     </div>
-    <Nodes v-if="['processors','downloaders','postprocess'].includes(section)" :key="section" :section="section" />
-    <div v-for="item in cfg[section] || []" :key="item.id" class="card">
+    <Nodes
+      v-if="['processors', 'downloaders', 'postprocess'].includes(section)"
+      :key="section"
+      :section="section"
+    />
+    <div v-if="Array.isArray(cfg[section]) && !cfg[section].length && section !== 'jobs'" class="empty-box">
+      暂无{{ tabs[section] }}，可在下方添加
+    </div>
+    <div v-for="item in cfg[section] || []" :key="item.id" class="hub-entry">
       <div class="row">
-        <strong>#{{ item.id }} · {{ item.name }}</strong>
+        <strong>{{ item.name }} · #{{ item.id }}</strong
+        ><span class="tag" :class="{ ok: item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span>
         <span class="hint"
           >{{ item.type || item.method || item.key_prefix || '节点 #' + item.target_id }}
-          {{ item.enabled ? '' : '已停用' }}</span
-        >
+        </span>
         <button
           v-if="section === 'keys' && item.enabled"
           class="btn small danger"
@@ -229,7 +245,7 @@ function changeType() {
             <button
               v-for="f in browser.folders"
               :key="f"
-              class="btn small"
+              class="btn small folder"
               @click="browse(item.id, browser.path + '/' + f)"
             >
               📁 {{ f }}
@@ -248,21 +264,25 @@ function changeType() {
       </template>
     </div>
     <button class="btn small" v-if="editing" @click="editing = null">退出编辑 #{{ editing }}</button>
-    <div v-if="section === 'keys'" class="card">
+    <div v-if="section === 'keys'" class="hub-group">
+      <div class="setting-title">签发 API 密钥</div>
       <div class="hint">密钥仅展示一次 · <a href="/api/v1/openapi.json" target="_blank">OpenAPI</a></div>
-      <input class="input" placeholder="密钥名称" v-model="name" />
-      <div class="row">
+      <label>密钥名称<input class="input" placeholder="例如 Homepage" v-model="name" /></label>
+      <div class="setting-title">访问权限</div>
+      <div class="field-pair">
         <label v-for="s in scopes" :key="s"
           ><input type="checkbox" :value="s" v-model="perms" /> {{ s }}</label
         >
       </div>
-      <button
-        class="btn primary"
-        :disabled="!name || !perms.length"
-        @click="run(() => save('keys', { name, scopes: perms }))"
-      >
-        签发密钥
-      </button>
+      <div class="hub-footer">
+        <button
+          class="btn primary"
+          :disabled="!name || !perms.length"
+          @click="run(() => save('keys', { name, scopes: perms }))"
+        >
+          签发密钥
+        </button>
+      </div>
       <input
         v-if="key"
         class="input"
@@ -271,35 +291,40 @@ function changeType() {
         @focus="($event.target as HTMLInputElement).select()"
       />
     </div>
-    <div v-if="section === 'targets'" class="card">
+    <div v-if="section === 'targets'" class="hub-group">
       <div class="setting-title">
         {{ editing ? '编辑 #' + editing + ' · 请重新填写凭据' : '新增存储节点' }}
       </div>
-      <input class="input" v-model="target.name" placeholder="节点名称" />
-      <div class="row">
-        <select class="select" v-model="target.type" @change="changeType()">
-          <option>openlist</option>
-          <option>webdav</option>
-          <option>local</option>
-        </select>
-        <select
-          v-if="target.type !== 'local'"
-          class="select"
-          v-model="target.auth_mode"
-          @change="target.credentials = {}"
+      <label>节点名称<input class="input" v-model="target.name" placeholder="节点名称" /></label>
+      <div class="field-pair">
+        <label
+          >存储类型<select class="select" v-model="target.type" @change="changeType()">
+            <option>openlist</option>
+            <option>webdav</option>
+            <option>local</option>
+          </select></label
         >
-          <option>token</option>
-          <option v-if="target.type === 'openlist'">password</option>
-          <template v-else
-            ><option>basic</option>
-            <option>none</option></template
+        <label
+          >{{ target.type === 'local' ? '存储模式' : '认证方式' }}
+          <select
+            v-if="target.type !== 'local'"
+            class="select"
+            v-model="target.auth_mode"
+            @change="target.credentials = {}"
           >
-        </select>
-        <select v-else class="select" v-model="target.mode">
-          <option>copy</option>
-          <option>hardlink</option>
-          <option>move</option>
-        </select>
+            <option>token</option>
+            <option v-if="target.type === 'openlist'">password</option>
+            <template v-else
+              ><option>basic</option>
+              <option>none</option></template
+            >
+          </select>
+          <select v-else class="select" v-model="target.mode">
+            <option>copy</option>
+            <option>hardlink</option>
+            <option>move</option>
+          </select></label
+        >
       </div>
       <input
         class="input"
@@ -321,17 +346,18 @@ function changeType() {
           placeholder="密码"
       /></template>
       <label v-if="target.type !== 'local'"
-        ><input type="checkbox" v-model="target.allow_lan" /> 允许访问内网（仅可信节点）</label
+        ><input class="toggle" type="checkbox" v-model="target.allow_lan" /> 允许访问内网（仅可信节点）</label
       >
       <label v-if="target.type === 'openlist'"
-        ><input type="checkbox" v-model="target.as_task" /> As-Task 远端异步转存</label
+        ><input class="toggle" type="checkbox" v-model="target.as_task" /> As-Task 远端异步转存</label
       >
       <div v-if="target.type === 'local' && target.mode === 'move'" class="hint">
         移动须绑定「校验成功后删除本地」规则。
       </div>
+      <div class="setting-title">目录与传输</div>
       <label>默认目录<input class="input" v-model="target.default_path" /></label>
       <input class="input" v-model="target.public_url" placeholder="公开访问前缀（可选，请勿包含密钥）" />
-      <div class="row">
+      <div class="field-pair">
         <label
           >节点并发<input
             class="input"
@@ -347,12 +373,14 @@ function changeType() {
             v-model.number="target.speed_limit_kbps"
         /></label>
       </div>
-      <button class="btn primary" @click="run(() => save('targets', target))">
-        {{ editing ? '更新节点' : '添加节点' }}
-      </button>
+      <div class="hub-footer">
+        <button class="btn primary" @click="run(() => save('targets', target))">
+          {{ editing ? '更新节点' : '添加节点' }}
+        </button>
+      </div>
     </div>
-    <div v-if="section === 'rules'" class="card">
-      <div class="row">
+    <div v-if="section === 'rules'" class="hub-group">
+      <div class="hub-limits">
         <label
           >全局归档并发<input
             class="input"
@@ -366,63 +394,75 @@ function changeType() {
             type="number"
             min="0"
             v-model.number="cfg.limits.speed_limit_kbps" /></label
-        ><button class="btn small" @click="run(() => save('limits', cfg.limits))">保存限额</button>
+        ><button class="btn" @click="run(() => save('limits', cfg.limits))">保存限额</button>
       </div>
-      <div class="setting-title">新规则 · 优先级数字小的先匹配</div>
+      <div class="setting-title">{{ editing ? '编辑规则' : '新增规则' }} · 优先级数字小的先匹配</div>
       <input class="input" v-model="rule.name" placeholder="规则名称" />
-      <div class="row">
-        <select class="select" v-model="rule.target_id">
-          <option :value="null">选择归档节点</option>
-          <option v-for="t in cfg.targets" :key="t.id" :value="t.id">{{ t.name }}</option></select
+      <div class="field-pair">
+        <label
+          >归档节点<select class="select" v-model="rule.target_id">
+            <option :value="null">选择归档节点</option>
+            <option v-for="t in cfg.targets" :key="t.id" :value="t.id">{{ t.name }}</option>
+          </select></label
         ><label>优先级<input class="input" type="number" v-model.number="rule.priority" /></label>
       </div>
-      <input class="input" v-model="rule.match_site" placeholder="站点（空为全部）" /><input
-        class="input"
-        v-model="rule.match_ext"
-        placeholder="扩展名，如 mp4"
-      />
+      <div class="field-pair">
+        <input class="input" v-model="rule.match_site" placeholder="站点（空为全部）" /><input
+          class="input"
+          v-model="rule.match_ext"
+          placeholder="扩展名，如 mp4"
+        />
+      </div>
       <label>目录模板<input class="input" v-model="rule.path_template" /></label>
       <div class="hint">{partition} {site} {title} {artist} {album} {YYYY-MM}</div>
-      <div class="row">
-        <select class="select" v-model="rule.local_policy">
-          <option value="keep">保留本地</option>
-          <option value="staging_only">仅清临时副本</option>
-          <option value="delete_after_verify">校验成功后删除本地</option></select
-        ><select class="select" v-model="rule.conflict_policy">
-          <option>skip</option>
-          <option>rename_suffix</option>
-          <option>overwrite</option>
-        </select>
+      <div class="field-pair">
+        <label
+          >本地策略<select class="select" v-model="rule.local_policy">
+            <option value="keep">保留本地</option>
+            <option value="staging_only">仅清临时副本</option>
+            <option value="delete_after_verify">校验成功后删除本地</option>
+          </select></label
+        ><label
+          >同名策略<select class="select" v-model="rule.conflict_policy">
+            <option>skip</option>
+            <option>rename_suffix</option>
+            <option>overwrite</option>
+          </select></label
+        >
       </div>
     </div>
-    <div v-if="section === 'actions'" class="card">
+    <div v-if="section === 'actions'" class="hub-group">
       <div class="row">
         <button
           v-for="p in ['Jellyfin', 'Komga', 'Webhook / n8n', 'Bark']"
           :key="p"
-          class="btn small"
+          class="chip"
           @click="preset(p)"
         >
           {{ p }}
         </button>
       </div>
       <input class="input" v-model="act.name" placeholder="动作名称" />
-      <div class="row">
+      <div class="setting-title">触发事件</div>
+      <div class="field-pair">
         <label v-for="e in events" :key="e"
           ><input type="checkbox" :value="e" v-model="act.events" /> {{ e }}</label
         >
       </div>
+      <div class="setting-title">HTTP 请求</div>
       <select class="select" v-model="act.method">
         <option>POST</option>
         <option>GET</option>
         <option>PUT</option></select
       ><input class="input" v-model="act.url" placeholder="HTTP(S) URL" />
-      <label><input type="checkbox" v-model="act.allow_lan" /> 允许访问内网（仅可信服务）</label>
+      <label
+        ><input class="toggle" type="checkbox" v-model="act.allow_lan" /> 允许访问内网（仅可信服务）</label
+      >
       <label>Headers · 加密保存<textarea class="input" v-model="headers" rows="3" /></label>
       <label>Body · JSON，无正文用 null<textarea class="input" v-model="body" rows="6" /></label>
       <label>超时（秒）<input class="input" type="number" v-model.number="act.timeout_sec" /></label>
     </div>
-    <div class="row" v-if="['actions', 'rules'].includes(section)">
+    <div class="hub-footer" v-if="['actions', 'rules'].includes(section)">
       <select class="select" v-model="(section === 'rules' ? rule : act).match_partition_id">
         <option :value="null">全部分区</option>
         <option v-for="s in store.sections" :key="s.id" :value="s.id">{{ s.name }}</option>
@@ -456,48 +496,45 @@ function changeType() {
       >
         仅重试归档 ({{ selected.length }})
       </button>
-      <div v-for="j in jobs" :key="j.id" class="card">
-        <input v-if="j.status === 'ARCHIVE_FAILED'" type="checkbox" v-model="selected" :value="j.id" /> #{{
-          j.id
-        }}
-        · {{ j.target }} {{ j.remote_path }}
+      <div v-for="j in jobs" :key="j.id" class="hub-entry">
+        <div class="row">
+          <input
+            v-if="j.status === 'ARCHIVE_FAILED'"
+            type="checkbox"
+            :aria-label="'选择归档任务 ' + j.id"
+            v-model="selected"
+            :value="j.id"
+          />
+          #{{ j.id }} · {{ j.target }}
+          <span class="tag" :class="{ ok: j.status === 'COMPLETED', err: j.status === 'ARCHIVE_FAILED' }">{{
+            j.status
+          }}</span>
+        </div>
+        <div class="hint mono">{{ j.remote_path }}</div>
+        <div class="progress-track" v-if="j.file_size">
+          <div
+            class="progress-fill"
+            :class="{ done: j.status === 'COMPLETED', err: j.status === 'ARCHIVE_FAILED' }"
+            :style="{ width: Math.min(100, (100 * j.uploaded_bytes) / j.file_size) + '%' }"
+          ></div>
+        </div>
         <div class="hint">
-          {{ j.status }} · {{ fmtBytes(j.uploaded_bytes) }} / {{ fmtBytes(j.file_size) }} {{ j.error_msg }}
+          {{ fmtBytes(j.uploaded_bytes) }} / {{ fmtBytes(j.file_size) }} {{ j.error_msg }}
         </div>
       </div>
-      <h4>最近投递</h4>
-      <div class="hint" v-for="l in cfg.deliveries" :key="l.id">
-        {{ fmtTime(l.created_at) }} · #{{ l.action_id }} {{ l.event }} · {{ l.status }} ×{{ l.attempts }}
+      <div class="empty-box" v-if="!jobs.length">暂无归档任务</div>
+      <div class="setting-title">最近投递</div>
+      <div v-if="!cfg.deliveries?.length" class="empty-box">暂无投递记录</div>
+      <div class="hub-entry hint" v-for="l in cfg.deliveries" :key="l.id">
+        <div class="row">
+          <strong class="setting-title">{{ l.event }}</strong>
+          <span class="tag" :class="{ ok: l.status === 'SENT', err: l.status === 'FAILED' }">{{
+            l.status
+          }}</span>
+          {{ fmtTime(l.created_at) }} · #{{ l.action_id }} · {{ l.attempts }} 次
+        </div>
         {{ l.error }}
       </div>
     </template>
   </div>
 </template>
-<style scoped>
-.hub,
-.card {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  grid-template-columns: minmax(0, 1fr);
-}
-.row {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.input,
-.select,
-label {
-  min-width: 0;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.input {
-  width: 100%;
-}
-textarea.input {
-  height: auto;
-  font: 13px/1.5 monospace;
-}
-</style>

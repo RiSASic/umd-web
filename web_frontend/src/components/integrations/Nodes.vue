@@ -124,20 +124,23 @@ edit()
 onMounted(() => run(load))
 </script>
 <template>
-  <div>
-    <div v-if="isRule" class="card row">
+  <div class="hub-group">
+    <div v-if="isRule" class="hub-limits">
       <label
         >FFmpeg 并发上限
         <select class="select" v-model="config.max_concurrency">
           <option v-for="i in 4" :value="i" :key="i">{{ i }}</option>
         </select>
       </label>
-      <button class="btn small" :disabled="busy" @click="limits">保存并发上限</button>
+      <button class="btn" :disabled="busy" @click="limits">保存并发上限</button>
     </div>
-    <div v-for="item in config[isRule ? 'rules' : section]" :key="item.id" class="card">
+    <div class="empty-box" v-if="!config[isRule ? 'rules' : section]?.length">
+      尚未添加{{ isRule ? '后处理规则' : worker ? '处理器' : '下载器' }}
+    </div>
+    <div v-for="item in config[isRule ? 'rules' : section]" :key="item.id" class="hub-entry">
       <div class="row">
         <b>{{ item.name }}</b>
-        <span class="tag">{{ item.enabled ? '已启用' : '已停用' }}</span>
+        <span class="tag" :class="{ ok: item.enabled }">{{ item.enabled ? '已启用' : '已停用' }}</span>
         <span class="tag info" v-if="item.is_default_bt">BT 默认节点</span>
         <button class="btn small" @click="edit(item)">编辑</button>
         <button class="btn small" v-if="!isRule" :disabled="busy" @click="test(item.id)">测试连接</button>
@@ -157,12 +160,12 @@ onMounted(() => run(load))
       </div>
     </div>
     <div v-if="categories.length" class="hint">服务端分类 · {{ categories.join(' / ') }}</div>
-    <form class="card node" @submit.prevent="save">
-      <b class="wide"
+    <form class="hub-fields node" @submit.prevent="save">
+      <b class="wide setting-title"
         >{{ editId ? '编辑' : '新增' }}{{ isRule ? '后处理规则' : worker ? '外部处理器' : '外部下载器' }}</b
       >
       <label>名称<input required class="input" v-model.trim="form.name" /></label>
-      <label><input type="checkbox" v-model="form.enabled" /> 启用</label>
+      <label><input class="toggle" type="checkbox" v-model="form.enabled" /> 启用</label>
       <template v-if="isRule">
         <label>优先级<input class="input" type="number" v-model.number="form.priority" /></label>
         <label
@@ -173,11 +176,13 @@ onMounted(() => run(load))
         >
         <label>站点<input class="input" v-model.trim="form.match_site" placeholder="留空匹配全部" /></label>
         <label>扩展名<input class="input" v-model.trim="form.match_ext" placeholder="mp4" /></label>
-        <label><input type="checkbox" v-model="form.enable_nfo" /> NFO 与封面</label>
-        <label><input type="checkbox" v-model="form.enable_cbz" /> 图片打包 CBZ</label>
-        <label><input type="checkbox" v-model="form.enable_text_export" /> 导出文本</label>
+        <div class="wide setting-title">处理内容</div>
+        <label><input class="toggle" type="checkbox" v-model="form.enable_nfo" /> NFO 与封面</label>
+        <label><input class="toggle" type="checkbox" v-model="form.enable_cbz" /> 图片打包 CBZ</label>
+        <label><input class="toggle" type="checkbox" v-model="form.enable_text_export" /> 导出文本</label>
         <label
-          ><input type="checkbox" v-model="form.include_sidecars_in_archive" /> 连同 Sidecar 一起归档</label
+          ><input class="toggle" type="checkbox" v-model="form.include_sidecars_in_archive" /> 连同 Sidecar
+          一起归档</label
         >
         <label
           >外部处理器<select
@@ -206,8 +211,10 @@ onMounted(() => run(load))
             placeholder="https://…"
         /></label>
         <label class="wide"
-          ><input type="checkbox" v-model="form.allow_private_net" /> 允许访问内网（仅限可信服务）</label
+          ><input class="toggle" type="checkbox" v-model="form.allow_private_net" />
+          允许访问内网（仅限可信服务）</label
         >
+        <div class="wide setting-title">连接与认证</div>
         <p class="hint wide">凭据加密保存。编辑时留空保留已有凭据。</p>
         <template v-if="worker">
           <label>鉴权头名称<input class="input" v-model="authName" /></label>
@@ -219,6 +226,7 @@ onMounted(() => run(load))
               v-model="authValue"
               placeholder="Bearer …"
           /></label>
+          <div class="wide setting-title">任务与回收</div>
           <label>支持的扩展名<input class="input" v-model="ext" placeholder="mp4,mkv" /></label>
           <label>预设列表<input class="input" v-model="presets" placeholder="用逗号分隔" /></label>
           <label
@@ -241,7 +249,10 @@ onMounted(() => run(load))
               <option value="aria2">Aria2</option>
             </select></label
           >
-          <label><input type="checkbox" v-model="form.is_default_bt" /> 磁力与种子默认委托到此节点</label>
+          <label
+            ><input class="toggle" type="checkbox" v-model="form.is_default_bt" />
+            磁力与种子默认委托到此节点</label
+          >
           <template v-if="form.type === 'qbittorrent'">
             <label
               >用户名<input class="input" autocomplete="off" v-model="form.credentials.username"
@@ -253,6 +264,7 @@ onMounted(() => run(load))
                 class="input"
                 v-model="form.credentials.password"
             /></label>
+            <div class="wide setting-title">委托默认值</div>
             <label>默认分类<input class="input" v-model.trim="form.default_category" /></label>
             <label>默认标签<input class="input" v-model.trim="form.default_tags" /></label>
           </template>
@@ -271,14 +283,15 @@ onMounted(() => run(load))
           /></label>
         </template>
       </template>
-      <div class="row wide">
+      <div class="hub-footer">
         <button class="btn primary" :disabled="busy">保存</button>
         <button v-if="editId" type="button" class="btn" @click="edit()">取消编辑</button>
       </div>
     </form>
     <template v-if="section === 'downloaders'">
       <div class="row spread"><b>委托历史</b><button class="btn small" @click="run(load)">刷新</button></div>
-      <div v-for="d in config.delegated_tasks" :key="d.id" class="card">
+      <div v-if="!config.delegated_tasks?.length" class="empty-box">暂无委托记录</div>
+      <div v-for="d in config.delegated_tasks" :key="d.id" class="hub-entry">
         <div class="row">
           <span class="tag" :class="d.status === 'submitted' ? 'ok' : 'err'">{{ d.status }}</span>
           {{ d.title || '任务 #' + d.id }} · 节点 #{{ d.downloader_id }}
@@ -288,25 +301,3 @@ onMounted(() => run(load))
     </template>
   </div>
 </template>
-<style scoped>
-.node {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
-  gap: 14px;
-  align-items: center;
-}
-.wide {
-  grid-column: 1/-1;
-}
-.input,
-.select {
-  display: block;
-  width: 100%;
-  margin-top: 5px;
-}
-.node label,
-.card {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-</style>

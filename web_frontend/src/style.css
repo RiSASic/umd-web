@@ -1048,3 +1048,130 @@ body,
   .settings-nav > div:first-child { display: none }
   .settings-nav .nav-item { min-height: 44px }
 }
+
+/* Integrations share the settings controls, library toolbar and dialog chrome. */
+:is(.hub,.batch-bar,.media-dialog,.parse-info) :is(.input,.select) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+}
+:is(.hub,.batch-bar,.media-dialog,.parse-info) .select {
+  appearance: none;
+  padding-right: 32px;
+  background-image: linear-gradient(45deg,transparent 50%,var(--text3) 50%),
+                    linear-gradient(135deg,var(--text3) 50%,transparent 50%);
+  background-position: right 16px center,right 11px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+:is(.hub,.batch-bar,.media-dialog,.media-library,.parse-info) :focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+:is(.hub,.media-dialog,.media-library) input[type=checkbox] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+}
+:is(.hub,.media-dialog,.media-library) input[type=checkbox]:not(.toggle) {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--field);
+  border: 1px solid var(--border-strong);
+}
+:is(.hub,.media-dialog,.media-library) input[type=checkbox]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:is(.hub,.media-dialog,.media-library) input[type=checkbox]:not(.toggle):checked::after {
+  content: '';
+  width: 4px;
+  height: 8px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+input.toggle:checked::after { transform:translateX(18px) }
+input.toggle:disabled { opacity:.45 }
+:is(.hub,.media-dialog) label:has(input[type=checkbox]) {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  min-height:36px;
+  cursor:pointer;
+}
+:is(.hub,.media-dialog) label:has(.toggle) {justify-content:space-between}
+:is(.hub,.media-dialog) label .toggle {order:1}
+.btn.ghost {background:transparent;border-color:transparent;color:var(--text2)}
+.btn.ghost:hover {background:var(--hover);color:var(--text)}
+:is(.batch-bar,.hub,.media-dialog) .btn:not(.primary,.danger,.icon-only,.ghost) {
+  background:var(--subtle);
+  border-color:transparent;
+}
+:is(.batch-bar,.hub,.media-dialog) .btn:not(.primary,.danger,.icon-only):hover {background:var(--press)}
+:is(.batch-bar,.hub,.media-dialog) .btn.danger {background:transparent;border-color:transparent}
+:is(.batch-bar,.hub,.media-dialog) .btn.danger:hover {background:var(--tint-err)}
+.hub,.hub-fields,.media-dialog {min-width:0;overflow-wrap:anywhere}
+.hub,.hub-fields,.field-pair,.hub-group,.dialog-body {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+}
+.hub-fields,.field-pair {grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+.hub-fields > .wide {grid-column:1/-1}
+.hub label,.media-dialog label {min-width:0;color:var(--text2);font-size:13px}
+:is(.hub,.media-dialog) label > :is(.input,.select) {display:block;width:100%;margin-top:6px}
+.hub textarea {resize:vertical;font:inherit;font-family:ui-monospace,monospace}
+.hub .setting-title {margin:0}
+.hub .setting-desc,.hub p {margin:0}
+.hub .empty-box,.media-dialog .empty-box {padding:16px;background:var(--subtle);border-radius:10px;font-size:13px}
+.hub-entry {display:grid;gap:6px;padding:12px 0;border-bottom:1px solid var(--border)}
+.hub-entry .row > :is(strong,b) {margin-right:auto;font-size:13.5px}
+.hub-entry .row {gap:6px}
+.hub-entry .hint {color:var(--text3)}
+.hub-nav {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:4px}
+.hub-nav .nav-item {font-size:12.5px;justify-content:center;padding:8px 0}
+.hub-nav .active {background:var(--selected)}
+.hub-footer,.dialog-footer {display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:12px}
+.hub-footer {grid-column:1/-1;padding-bottom:4px}
+.hub-footer .select {flex:1}
+.hub-limits {display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px;padding-bottom:16px;border-bottom:1px solid var(--border)}
+.hub-limits label {flex:1 1 120px}
+.hub-limits .btn {min-height:36px}
+.media-dialog.modal-card {display:flex;flex-direction:column;overflow:hidden;max-height:88dvh;padding:0;box-shadow:var(--shadow)}
+.dialog-head,.dialog-footer {flex:none;padding:12px 20px}
+.dialog-head {border-bottom:1px solid var(--border);font-size:16px;font-weight:600}
+.dialog-body {padding:16px 20px;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+.media-notice {padding:10px 12px;border-radius:10px;background:var(--subtle);color:var(--text2);font-size:12.5px}
+@media(max-width: 860px) {
+  .hub-nav {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width: 760px) {
+  .hub-fields,.field-pair {grid-template-columns:minmax(0,1fr);gap:10px}
+  .hub-nav .nav-item {min-height:40px;font-size:12px}
+  :is(.hub,.media-dialog) :is(.select,.input,.btn:not(.icon-only)) {min-height:44px}
+  .dialog-head,.dialog-body,.dialog-footer {padding:12px 16px}
+  .hub-limits label {flex-basis:100px}
+  .hub-limits .btn {flex:auto}
+  .hub-footer .select {flex-basis:100%}
+}
+.hub a {color:var(--text2);text-underline-offset:3px}
+.hub a:hover {color:var(--accent)}
+.hub .folder {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.hub-footer {position:sticky;bottom:0;z-index:1;background:var(--panel);padding-bottom:12px}
+.hub :is(input,select,textarea) {scroll-margin-bottom:120px}
+.hub-entry .setting-title {color:var(--text)}
+.hub .hint,.hub .empty-box,.media-dialog .hint,.media-dialog .empty-box {color:var(--text2)}
+.hub .toggle:not(:checked),.media-dialog .toggle:not(:checked){box-shadow:inset 0 0 0 1px var(--border-strong)}
+@media(max-width:860px){
+  .hero-home .composer-sub {justify-content:center}
+}
+
+.hub .hub-footer {box-shadow:0 20px 0 var(--panel)}
+.hub-entry > .row > .hint {overflow-wrap:anywhere;min-width:0}

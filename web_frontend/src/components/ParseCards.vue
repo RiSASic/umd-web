@@ -265,7 +265,7 @@ function relatedTask(card: ParseCard) {
               </button>
             </div>
             <div class="row" style="margin-top:8px">
-              <span class="tag info" v-for="badge in badges(card.video.options[getOptIndex(card)])" :key="badge">{{ badge }}</span>
+              <span class="tag format-detail" v-for="badge in badges(card.video.options[getOptIndex(card)])" :key="badge">{{ badge }}</span>
               <details v-if="card.video.gallery_items?.length">
                 <summary class="hint" style="cursor:pointer">图片规格 · {{ card.video.gallery_count }} 张</summary>
                 <div v-for="im in card.video.gallery_items" :key="im.index" class="hint">
@@ -273,9 +273,9 @@ function relatedTask(card: ParseCard) {
                 </div>
               </details>
             </div>
-            <div v-if="diagnosis(card.video, accountFor(card.url))" class="hint" style="margin-top:8px">
-              {{ diagnosis(card.video, accountFor(card.url)) }}
-              <button class="btn small" @click="store.settingsTab=accountFor(card.url); store.settingsOpen=true">前往账号设置</button>
+            <div v-if="diagnosis(card.video, accountFor(card.url))" class="media-notice quality-note">
+              <span aria-hidden="true">ⓘ</span> {{ diagnosis(card.video, accountFor(card.url)) }}
+              <button class="btn small ghost" @click="store.settingsTab=accountFor(card.url); store.settingsOpen=true">前往账号设置</button>
             </div>
             <div class="row" style="margin-top: 8px; gap: 6px">
               <span class="hint" style="white-space: nowrap">保存到</span>
@@ -416,3 +416,9 @@ function relatedTask(card: ParseCard) {
     </datalist>
   </div>
 </template>
+
+<style scoped>
+.format-detail {font-variant-numeric:tabular-nums}
+.quality-note {margin-top:8px;line-height:1.65}
+.quality-note .btn {color:var(--text);padding:0 4px;text-decoration:underline;text-underline-offset:3px}
+</style>

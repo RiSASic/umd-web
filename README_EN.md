@@ -13,9 +13,10 @@ A self-hosted Docker Web media & cloud-drive downloader for Linux servers and NA
 
 ## Features
 
+- **Integrations** under Settings provide scoped API keys, JSON telemetry, OpenList / WebDAV / local archives and event-driven HTTP actions. Library cards expose remote links and archive-only retries. No destinations are enabled by default. See the [API, Homepage widget and examples](docs/INTEGRATIONS.md). The container uses init, 512 MiB of shared memory and UID 1000.
 - **v0.2.0** downloads Qishui singles and embeds title, artist, album and lyrics when available. Previews are labeled. Set a default resolution under download settings. Select multiple library rows to move them between sections or remove records while keeping files.
 - **UC and Xunlei** support QR or website Cookie login in the cloud accounts panel. Xunlei runs a temporary Chromium session and may require verification. Login state is encrypted using AES-256-GCM. Paste a share link, browse subfolders and review temporary transfer and quota prompts before downloading. Sign in over HTTPS or a trusted network.
-- **Telegram** supports private chats and batch attachment selection. The Go engine requires its own Telegram login. Keep the data volume and master key when upgrading. The first start migrates history to schema 11. Run `./scripts/backup.sh` first. Media is excluded by default. For host networking, set `UMD_HOST_NETWORK=1` in `.env` so upgrade and rollback scripts keep that mode.
+- **Telegram** supports private chats and batch attachment selection. The Go engine requires its own Telegram login. Keep the data volume and master key when upgrading. The first start migrates history to schema 12. Run `./scripts/backup.sh` first. Media is excluded by default. For host networking, set `UMD_HOST_NETWORK=1` in `.env` so upgrade and rollback scripts keep that mode.
 - **Video / Gallery / Live Stream Downloader**: Built on the upstream Python core (`yt-dlp` + FFmpeg + Deno) supporting Bilibili (QR login, playlists, danmaku), YouTube, Douyin, X/Twitter, and hundreds of sites.
 - **Cloud Drive & BitTorrent Engine**: Bundles the upstream Go `pan-engine` for Baidu Netdisk, Quark, 123Pan, Mega, PikPak, plus BitTorrent / Magnet links.
 - **Flexible Telegram Support**:

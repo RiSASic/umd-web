@@ -7,6 +7,9 @@ UMD-Web uses its own semantic version (`v0.x.y`) while explicitly tracking the u
 
 Based on link-downloader v2.9.7 (`19d30db`).
 
+- Added [scoped REST access, OpenAPI, telemetry and HTTP actions](docs/INTEGRATIONS.md). Keys are shown once. Action secrets and storage credentials use the existing AES-256-GCM key.
+- Added OpenList, WebDAV and local archive jobs with routing, rate limits, remote verification, archive-only retries and library links. Web schema 12 extends schema 11 without rewriting existing records.
+- Enabled init and 512 MiB shared memory for Chromium in Compose. No version change or third-party service configuration is required.
 - Added UC and Xunlei share navigation, encrypted login state and temporary transfer prompts.
 - Added Qishui metadata, Telegram private attachments, history batch operations and resolution preferences.
 - Updated Bilibili and Kuaishou parsing, stream recovery and fragment merging. SQLite schema 11 adds two drive sections and a source-specific key for generic pages.

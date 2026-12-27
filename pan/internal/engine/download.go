@@ -29,9 +29,14 @@ type Options struct {
 	Counter      *atomic.Int64 // 收到的字节数（测速用），可为 nil
 	MaxRetries   int           // 单条连接连续失败多少次后放弃，默认 8
 	StallTimeout time.Duration // 多久收不到数据算卡死，默认 30 秒（正在下着突然没动静的等得更短，见 stallAfter）
+
+	// 队列已独占创建文件时，在截断或续写前核对实际打开的句柄。
+	AcceptFile func(*os.File) error
 }
 
 const unknownEnd = math.MaxInt64
+
+var errSourceRedirect = Permanent(errors.New("网盘下载地址发生跳转，无法核实，请重新解析"))
 
 // Download 是一个文件的下载过程。
 //
@@ -54,8 +59,10 @@ type Download struct {
 	refreshCount      int
 	refreshDownloaded int64
 
-	fileMu sync.Mutex
-	file   *os.File
+	fileMu   sync.Mutex
+	file     *os.File
+	flushErr error // 第一次刷盘错误不能被后续一次成功掩盖
+	stopIO   context.CancelFunc
 
 	downloaded atomic.Int64 // 已写入磁盘的字节数
 	active     atomic.Int32 // 正在传输的连接数
@@ -242,7 +249,7 @@ func New(opts Options, getSource SourceFunc, st State) *Download {
 
 // Run 执行下载，直到完成、出错或 ctx 被取消（暂停）。
 // 无论结果如何，之后都可以用 State() 拿到进度用于续传。
-func (d *Download) Run(ctx context.Context) error {
+func (d *Download) Run(ctx context.Context) (runErr error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -255,8 +262,12 @@ func (d *Download) Run(ctx context.Context) error {
 		return Permanent(errors.New("不知道文件大小，没法下载"))
 	}
 	if size < 0 {
-		info, err := Probe(ctx, d.opts.Client, src.URL, src.Header)
+		info, err := Probe(ctx, src.HTTPClient(d.opts.Client), src.URL, src.Header)
 		if err != nil {
+			var he *HTTPError
+			if src.NoRedirect && errors.As(err, &he) && he.Code >= 300 && he.Code < 400 {
+				return errSourceRedirect
+			}
 			return err
 		}
 		size, ranges = info.Size, info.Ranges && ranges
@@ -266,10 +277,24 @@ func (d *Download) Run(ctx context.Context) error {
 	d.srcGen++
 	d.mu.Unlock()
 
-	if err := d.prepare(size, ranges); err != nil {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := d.prepare(size, ranges, cancel); err != nil {
 		return err
 	}
-	defer d.closeFile()
+	defer func() {
+		if err := d.closeFile(); err != nil {
+			// 即使临时文件仍是预分配的长度，也无法确认哪些分段真正落盘。
+			d.mu.Lock()
+			d.started, d.segs = false, nil
+			d.downloaded.Store(0)
+			d.mu.Unlock()
+			var disk *DiskWriteError
+			if !errors.As(runErr, &disk) {
+				runErr = WriteError(err)
+			}
+		}
+	}()
 	d.mu.Lock()
 	d.runStart = time.Now()
 	d.runStartDownloaded = d.downloaded.Load()
@@ -288,12 +313,6 @@ func (d *Download) Run(ctx context.Context) error {
 	}
 	if !d.isComplete() {
 		return errors.New("下载意外中断（分段未全部完成）")
-	}
-	d.fileMu.Lock()
-	err = d.file.Sync()
-	d.fileMu.Unlock()
-	if err != nil {
-		return Permanent(fmt.Errorf("写入磁盘失败：%w", err))
 	}
 	return nil
 }
@@ -317,10 +336,15 @@ func (d *Download) State() State {
 func (d *Download) Checkpoint() State {
 	st := d.State()
 	d.fileMu.Lock()
-	if d.file != nil {
-		_ = d.file.Sync()
+	defer d.fileMu.Unlock()
+	if d.file != nil && d.flushErr == nil {
+		if d.flushErr = d.file.Sync(); d.flushErr != nil {
+			d.stopIO()
+		}
 	}
-	d.fileMu.Unlock()
+	if d.flushErr != nil {
+		return State{Size: st.Size}
+	}
 	return st
 }
 
@@ -370,7 +394,7 @@ func (d *Download) countDownloaded() int64 {
 }
 
 // prepare 打开（或新建）临时文件，并决定是续传还是从头开始。
-func (d *Download) prepare(size int64, ranges bool) error {
+func (d *Download) prepare(size int64, ranges bool, stopIO context.CancelFunc) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -385,24 +409,39 @@ func (d *Download) prepare(size int64, ranges bool) error {
 	if err := os.MkdirAll(filepath.Dir(d.opts.Path), 0o755); err != nil {
 		return Permanent(fmt.Errorf("无法创建目录：%w", err))
 	}
-	flag := os.O_RDWR | os.O_CREATE
-	if !resumable {
-		flag |= os.O_TRUNC
+	flag := os.O_RDWR
+	if d.opts.AcceptFile == nil {
+		flag |= os.O_CREATE
+		if !resumable {
+			flag |= os.O_TRUNC
+		}
 	}
 	f, err := os.OpenFile(d.opts.Path, flag, 0o644)
 	if err != nil {
 		return Permanent(fmt.Errorf("无法创建文件：%w", err))
+	}
+	if d.opts.AcceptFile != nil {
+		if err := d.opts.AcceptFile(f); err != nil {
+			f.Close()
+			return err
+		}
+		if !resumable {
+			if err := f.Truncate(0); err != nil {
+				f.Close()
+				return WriteError(err)
+			}
+		}
 	}
 	front := false
 	if !resumable && size > 0 {
 		front = setSparse(f) != nil // U 盘、移动硬盘常用的 exFAT 不支持稀疏文件
 		if err := f.Truncate(size); err != nil {
 			f.Close()
-			return Permanent(fmt.Errorf("磁盘空间不足或无法分配：%w", err))
+			return WriteError(err)
 		}
 	}
 	d.fileMu.Lock()
-	d.file = f
+	d.file, d.stopIO, d.flushErr = f, stopIO, nil
 	d.fileMu.Unlock()
 
 	if !d.started {
@@ -460,14 +499,19 @@ func (d *Download) resetToSingle() {
 	d.downloaded.Store(0)
 }
 
-func (d *Download) closeFile() {
+func (d *Download) closeFile() error {
 	d.fileMu.Lock()
 	defer d.fileMu.Unlock()
 	if d.file != nil {
-		_ = d.file.Sync() // 暂停/出错时也先刷盘，保证保存的进度和磁盘上的数据一致
-		d.file.Close()
-		d.file = nil
+		if d.flushErr == nil {
+			d.flushErr = d.file.Sync() // 暂停和断网也要确认写入结果
+		}
+		if err := d.file.Close(); d.flushErr == nil {
+			d.flushErr = err
+		}
+		d.file, d.stopIO = nil, nil
 	}
+	return d.flushErr
 }
 
 func fileSizeIs(path string, size int64) bool {
@@ -488,6 +532,8 @@ func (d *Download) runWorkers(ctx context.Context) error {
 
 	wctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	// 每轮独立。分段下载退回单连接时，不能沿用上一轮的信号。
+	finished := make(chan struct{})
 	var (
 		wg       sync.WaitGroup
 		once     sync.Once
@@ -497,7 +543,7 @@ func (d *Download) runWorkers(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := d.worker(wctx, n); err != nil {
+			if err := Guard("下载连接", func() error { return d.worker(wctx, n, finished) }); err != nil {
 				once.Do(func() {
 					firstErr = err
 					cancel(err)
@@ -512,8 +558,22 @@ func (d *Download) runWorkers(ctx context.Context) error {
 	return firstErr
 }
 
-func (d *Download) worker(ctx context.Context, n int) error {
-	buf := make([]byte, d.opts.BufSize)
+// 全部写完后，空闲和退避中的连接都不用再等。不要取消正在收尾的连接，仍要等它们交回错误。
+func waitWorker(ctx context.Context, finished <-chan struct{}, delay time.Duration) bool {
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-finished:
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (d *Download) worker(ctx context.Context, n int, finished chan struct{}) error {
+	var buf []byte
 	fails := 0
 	afterCut := false
 	for {
@@ -523,17 +583,16 @@ func (d *Download) worker(ctx context.Context, n int) error {
 				return nil // 全部下完了
 			}
 			// 暂时没活：别的连接还在下，等一会儿看要不要接管拖后腿的连接
-			t := time.NewTimer(idleWait)
-			select {
-			case <-ctx.Done():
-				t.Stop()
+			if !waitWorker(ctx, finished, idleWait) {
 				return ctx.Err()
-			case <-t.C:
 			}
 			continue
 		}
+		if buf == nil { // 真领到任务再分配，小文件通常只用得上一条连接
+			buf = make([]byte, d.opts.BufSize)
+		}
 		progressed, gen, err := d.fetch(ctx, seg, buf, afterCut)
-		d.release(seg)
+		d.release(seg, finished)
 		if errors.Is(err, errStall) {
 			d.mu.Lock()
 			src := d.src
@@ -547,6 +606,9 @@ func (d *Download) worker(ctx context.Context, n int) error {
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if Offline(err) {
+			return err // 交回队列等网络，保留已经写入的进度
 		}
 		kind := classify(err)
 		switch kind {
@@ -587,12 +649,8 @@ func (d *Download) worker(ctx context.Context, n int) error {
 		default:
 			delay = backoff(fails, 500*time.Millisecond, 30*time.Second)
 		}
-		t := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			t.Stop()
+		if !waitWorker(ctx, finished, delay) {
 			return ctx.Err()
-		case <-t.C:
 		}
 	}
 }
@@ -697,7 +755,7 @@ func (d *Download) stragglerLocked(conns int) (worst *segment, stopped bool) {
 	return worst, stopped
 }
 
-func (d *Download) release(seg *segment) {
+func (d *Download) release(seg *segment, finished chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	seg.busy = false
@@ -705,6 +763,9 @@ func (d *Download) release(seg *segment) {
 		for i, s := range d.segs {
 			if s == seg {
 				d.segs = append(d.segs[:i], d.segs[i+1:]...)
+				if len(d.segs) == 0 {
+					close(finished) // 持锁移除最后一段，只会关闭一次
+				}
 				break
 			}
 		}
@@ -873,7 +934,7 @@ func (d *Download) fetch(ctx context.Context, seg *segment, buf []byte, afterCut
 					stream.XORKeyStream(buf[:w], buf[:w])
 				}
 				if _, werr := d.file.WriteAt(buf[:w], pos); werr != nil {
-					return progressed, gen, Permanent(fmt.Errorf("写入文件失败：%w", werr))
+					return progressed, gen, WriteError(werr)
 				}
 				pos += w
 				progressed = true
@@ -921,7 +982,7 @@ func (d *Download) request(ctx context.Context, src *Source, pos, end, limit int
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", pos, min(end, limit)-1))
 		}
 	}
-	resp, err := d.opts.Client.Do(req)
+	resp, err := doDownloadRequest(src.HTTPClient(d.opts.Client), req)
 	if err != nil {
 		return nil, err
 	}
@@ -938,6 +999,9 @@ func (d *Download) request(ctx context.Context, src *Source, pos, end, limit int
 		}
 	default:
 		resp.Body.Close()
+		if src.NoRedirect && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, errSourceRedirect
+		}
 		return nil, &HTTPError{Code: resp.StatusCode, Status: resp.Status}
 	}
 	return resp.Body, nil

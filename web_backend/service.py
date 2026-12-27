@@ -31,6 +31,7 @@ from app.config import (
 )
 from . import outbound, ssrf, storage
 from .crypto import init_crypto
+from .integrations.quality import details
 from .pan_client import PanClient
 from .tg_desktop_sync import TgDesktopSyncWatcher
 from .tg_downloads import TgHubDownloadManager
@@ -38,14 +39,14 @@ from .tg_hub import TgHubAdapter
 
 # 复用上游 pan.py 的网盘/磁力链接识别规则（不引入 PySide6）
 _PAN_URL_RE = re.compile(
-    r"^(?:https?://(?:(?:pan|yun)\.baidu\.com/(?:s/|p/s/|share/|wap/)|pan\.quark\.cn/s/"
+    r"^(?:https?://(?:(?:pan|yun)\.baidu\.com/(?:s/|p/s/|share/|wap/)|drive\.uc\.cn/s/|pan\.quark\.cn/s/|pan\.xunlei\.com/s/"
     r"|(?:www\.)?(?:123pan\.com|123pan\.cn|123684\.com|123865\.com|123912\.com|123592\.com)/s/"
     r"|\d+\.share\.123pan\.cn/|mega\.(?:nz|co\.nz|io)/|(?:www\.)?mypikpak\.(?:com|net)/s/)"
     r"|magnet:\?|https?://[^?#\s]+\.torrent(?:[?#]|$))",
     re.I,
 )
 _PAN_TEXT_RE = re.compile(
-    r"(?:pan|yun)\.baidu\.com/|pan\.quark\.cn/s/|123pan\.c(?:om|n)|123684\.com|123865\.com|123912\.com|123592\.com"
+    r"(?:pan|yun)\.baidu\.com/|drive\.uc\.cn/s/|pan\.quark\.cn/s/|pan\.xunlei\.com/s/|123pan\.c(?:om|n)|123684\.com|123865\.com|123912\.com|123592\.com"
     r"|mega\.(?:nz|co\.nz|io)/|mypikpak\.(?:com|net)/s/|magnet:\?|\.torrent\b",
     re.I,
 )
@@ -53,6 +54,8 @@ _MAGNET_RE = re.compile(r"magnet:\?[^\s\"'<>，。；！？、（）【】《》
 
 PAN_PROVIDERS = {
     "baidu": "百度网盘",
+    "uc": "UC网盘",
+    "xunlei": "迅雷云盘",
     "quark": "夸克网盘",
     "pan123": "123云盘",
     "mega": "Mega",
@@ -93,7 +96,7 @@ def qr_png_data_uri(text: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
+def serialize_option(opt: core.QualityOption, idx: int, formats=None) -> dict[str, Any]:
     return {
         "index": idx,
         "label": opt.label,
@@ -103,8 +106,7 @@ def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
         "size": opt.size,
         "size_text": core.fmt_size(opt.size) if opt.size else "",
         "audio_only": opt.kind == "audio",
-        "codec": opt.tag or "",
-        "vbr": 0,
+        **details(opt, formats or {}),
         "hdr": "HDR" in (opt.label or "").upper() or "杜比" in (opt.label or ""),
         "kind": opt.kind,
         "note": "",
@@ -113,6 +115,7 @@ def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
 
 def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
     info = v.info or {}
+    formats = {str(f.get("format_id")): f for f in info.get("formats") or []}
     is_gal = core.is_gallery(info)
     items = core.gallery_items(info) if is_gal else []
     return {
@@ -132,6 +135,8 @@ def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
                 "kind": it.get("kind") or "image",
                 "thumb": it.get("thumb") or it.get("url") or "",
                 "live": bool(it.get("live")),
+                "width": it.get("width"), "height": it.get("height"),
+                "original": bool(it.get("url")),
             }
             for i, it in enumerate(items)
         ],
@@ -139,7 +144,8 @@ def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
         "has_subs": bool(info.get("subtitles") or info.get("automatic_captions")),
         "is_live": bool(info.get("is_live")),
         "collection": v.collection,
-        "options": [serialize_option(o, i) for i, o in enumerate(v.options or [])],
+        "bili_cookie": bilibili.is_logged_in() if "bili" in v.url.lower() or "b23.tv" in v.url else False,
+        "options": [serialize_option(o, i, formats) for i, o in enumerate(v.options or [])],
     }
 
 
@@ -257,7 +263,9 @@ class WebAppService:
             fallback = storage.resolve_authorized_dir(DEFAULT_DOWNLOAD_DIR, create=True)
             self.settings.download_dir = str(fallback)
             self.settings.save()
+        from .integrations.service import Hub
         self.history = history.History()
+        self.integrations = Hub(self, history.DB_PATH)
         self.parser = core.Parser(self.get_settings, self.log, workers=4)
         self.dl = core.DownloadManager(self.get_settings, self._on_task_update, self.log)
         self.pan = PanClient(self._on_pan_event, self.log)
@@ -285,17 +293,20 @@ class WebAppService:
             return
         self._started = True
         self.bus.bind_loop(loop)
+        self.pan.loop = loop
         self.tg_downloads.bind_loop(loop)
         core.OUTBOUND_POLICY_FN = outbound.resolve_for_url
         self.log("info", f"UMD Web (link-downloader v{APP_VERSION}) 启动中，数据目录：{DATA}")
         # 恢复上次未完成的视频下载任务（与上游一致：恢复为 paused 状态，用户可一键续传）
         restored = task_store.load()
+        self.integrations.restore(restored)
         for t in restored:
             t._created_at = time.time()
             self.dl.restore(t)
         if restored:
             self.log("info", f"已恢复 {len(restored)} 个未完成的视频下载任务（暂停状态，可继续下载）")
         # 启动 Go pan-engine（网盘 / BT / Telegram）
+        self.integrations.start()
         self.pan.start(self.settings.download_dir)
         threading.Thread(target=self.traffic.run,daemon=True).start()
         # 启动官方 Telegram Desktop 共享目录自动同步扫描器
@@ -315,10 +326,12 @@ class WebAppService:
         self.tg_desktop_sync.stop()
         try:
             n = task_store.save(self.dl.tasks)
+            self.integrations.snapshot(self.dl.tasks)
             self.log("info", f"已持久化 {n} 个未完成视频任务")
         except Exception as e:
             self.log("warning", f"保存任务快照失败：{e}")
         self.pan.stop()
+        self.integrations.close()
 
     def _insert_media_history(
         self,
@@ -331,6 +344,7 @@ class WebAppService:
         quality: str,
         filepath: str,
         size: int,
+        integration_id: str = "",
     ) -> bool:
         """将 Telegram Hub / 官方 Desktop 下载完成的文件去重登记到 UMD 媒体库（history.db）。"""
         with self.history._lock:
@@ -344,12 +358,13 @@ class WebAppService:
                 "SELECT id FROM sections WHERE builtin=1 AND platform='telegram' LIMIT 1"
             ).fetchone()
             sec_id = sec[0] if sec else None
-            self.history.conn.execute(
+            cur = self.history.conn.execute(
                 "INSERT INTO downloads (vkey, title, platform, uploader, url, quality, filepath, size, ts, section_id, kind, count) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (vkey, title, platform, uploader, url, quality, filepath, int(size or 0), time.time(), sec_id, history.VIDEO, 1),
             )
             self.history.conn.commit()
+        self.integrations.events.put(dict(tid=integration_id or f"h-{cur.lastrowid}", hid=cur.lastrowid))
         self.bus.publish("history_update", {"reason": "tg_hub_done", "filepath": filepath})
         return True
 
@@ -357,6 +372,7 @@ class WebAppService:
         src = task.get("source") or "telethon"
         quality = "Telegram 公开频道" if src == "public" else "Telegram MTProto"
         self._insert_media_history(
+            integration_id="tg-" + str(task["id"]),
             vkey=f"tghub:{task.get('dedup_key') or task['id']}",
             title=task.get("title") or task.get("filename") or "Telegram 媒体",
             platform="Telegram",
@@ -442,6 +458,7 @@ class WebAppService:
 
     def _on_pan_event(self, ev_type: str, data: Any) -> None:
         self.bus.publish(ev_type, data)
+        self.integrations.external(ev_type, data)
 
     def _on_task_update(self, task: core.DownloadTask) -> None:
         if not hasattr(task, "_created_at"):
@@ -450,7 +467,8 @@ class WebAppService:
         if task.status in (core.DONE, core.EXISTS) and task.id not in self._task_recorded:
             self._task_recorded.add(task.id)
             try:
-                self.history.add(task)
+                hid = self.history.add(task)
+                self.integrations.video(task, hid)
                 self.bus.publish("history_update", {"reason": "download_done", "task_id": task.id})
             except Exception as e:
                 self.log("warning", f"写入下载历史失败：{e}")
@@ -463,6 +481,8 @@ class WebAppService:
         # 节流推送运行中进度（0.35s），状态跃迁立即推送
         now = time.time()
         prev_status = getattr(task, "_last_pushed_status", None)
+        if task.status == core.FAILED and task.status != prev_status:
+            self.integrations.video(task)
         if task.status != prev_status or now - self._last_task_emit.get(task.id, 0.0) >= 0.35:
             task._last_pushed_status = task.status
             self._last_task_emit[task.id] = now
@@ -481,6 +501,8 @@ class WebAppService:
         if has_pan_link(text) and self.pan.alive:
             try:
                 detected = self.pan.call("detect", {"text": text}, timeout=10)
+                if isinstance(detected, dict):
+                    detected = detected.get("shares") or []
                 if isinstance(detected, list):
                     pan_links = detected
             except Exception as e:
@@ -685,7 +707,7 @@ class WebAppService:
     def _open_pan_card(self, card_id: str, link: dict[str, Any], passcode: str = "") -> None:
         lnk = dict(link)
         if passcode:
-            lnk["passcode"] = passcode
+            lnk["pwd"] = passcode
         try:
             params: dict[str, Any] = {"link": lnk}
             if passcode:
@@ -697,7 +719,7 @@ class WebAppService:
                 prov = lnk.get("provider") or ""
                 self.history.add_parse(
                     history.PAN,
-                    f"{prov}:{lnk.get('shareId') or lnk.get('url')}",
+                    f"{prov}:{lnk.get('id') or lnk.get('url')}",
                     title,
                     PAN_PROVIDERS.get(prov, prov),
                     "",
@@ -759,13 +781,14 @@ class WebAppService:
     def start_video_download(
         self,
         card_id: str,
-        option_index: int = 0,
+        option_index: int | None = None,
         save_cover: bool | None = None,
         save_subs: bool | None = None,
         save_danmaku: bool | None = None,
         pick: list[int] | None = None,
         section: list[float] | None = None,
         out_dir: str | None = None,
+        integration: dict | None = None,
     ) -> dict[str, Any]:
         with self._parse_lock:
             card = self.parse_cards.get(card_id)
@@ -774,6 +797,13 @@ class WebAppService:
             video: core.ParsedVideo = card["_video_obj"]
         if not video.options:
             raise ValueError("该视频没有可用的清晰度选项")
+        if option_index is None:
+            cap = self.settings.default_quality
+            choices = [(i, opt.res) for i, opt in enumerate(video.options) if opt.kind == 'video' and opt.res]
+            below = [(i, h) for i, h in choices if h <= cap]
+            option_index = 0
+            if cap and choices:
+                option_index = (max if below else min)(below or choices, key=lambda pair: pair[1])[0]
         idx = max(0, min(option_index, len(video.options) - 1))
         option = video.options[idx]
         s = self.settings
@@ -794,6 +824,7 @@ class WebAppService:
         if section and len(section) == 2:
             task.section = (float(section[0]), float(section[1]))
         task._created_at = time.time()
+        task._integration = integration or {}
         self.dl.add(task)
         return serialize_task(task)
 
@@ -1294,6 +1325,8 @@ class WebAppService:
         for k, v in patch.items():
             if k not in valid_fields:
                 continue
+            if k == "default_quality" and (type(v) is not int or v not in (0, 360, 480, 720, 1080, 1440, 2160, 4320)):
+                raise ValueError("默认清晰度无效")
             if k == "download_dir":
                 resolved = storage.resolve_authorized_dir(str(v or ""), create=True)
                 v = str(resolved)

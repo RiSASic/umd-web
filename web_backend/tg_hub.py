@@ -814,7 +814,7 @@ class TgHubAdapter:
             mi = _media_info(m)
             if media_only and not mi:
                 continue
-            if media_type != "all" and mi and mi["media_type"] != media_type:
+            if media_type != "all" and (not mi or mi["media_type"] != media_type):
                 continue
             items.append(
                 {

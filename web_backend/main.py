@@ -22,6 +22,7 @@ from app import bilibili, core, greetings, history, secure_store
 from app.config import DATA, ROOT
 
 from . import site_accounts, auth, backup, media_meta, outbound, storage, tg_public
+from .integrations.api import install as install_integrations
 from .traffic import Policy
 from .service import get_service, qr_png_data_uri, qr_svg_data_uri, serialize_task
 from .version import UMD_WEB_VERSION, UPSTREAM_VERSION
@@ -61,6 +62,9 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
     lifespan=lifespan,
 )
+
+
+install_integrations(app)
 
 
 @app.middleware("http")
@@ -222,7 +226,7 @@ class ParseIn(BaseModel):
 
 
 class DownloadVideoIn(BaseModel):
-    option_index: int = 0
+    option_index: int | None = None
     save_cover: bool | None = None
     save_subs: bool | None = None
     save_danmaku: bool | None = None
@@ -368,6 +372,8 @@ class PanRpcIn(BaseModel):
 
 
 _ALLOWED_PAN_METHODS = {
+    "stageNote",
+    "downloadNote",
     "openShare",
     "listDir",
     "listTree",
@@ -456,6 +462,23 @@ async def pan_rpc(payload: PanRpcIn):
         raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(400, str(e))
+
+
+class XunleiLogin(BaseModel):
+    key: str = Field(default="", max_length=32)
+    cookie: str = Field(default="", max_length=16384)
+    x: int | None = Field(default=None, ge=0, lt=1100)
+    y: int | None = Field(default=None, ge=0, lt=760)
+    cancel: bool = False
+
+
+@app.post("/api/pan/xunlei", dependencies=[Depends(auth.require_api)])
+async def xunlei_login(payload: XunleiLogin):
+    from . import xunlei
+    try:
+        return await xunlei.login(get_service().pan, **payload.model_dump())
+    except Exception:
+        raise HTTPException(400, "迅雷官网登录失败或已超时，请重新扫码") from None
 
 
 class PanQrStartIn(BaseModel):
@@ -596,6 +619,31 @@ def get_history(
         fp = it.get("filepath") or ""
         it["exists"] = bool(fp and os.path.isfile(fp))
     return {"items": items}
+
+
+class HistoryBatch(BaseModel):
+    tab: str = Field(pattern="^(downloads|parses)$")
+    action: str = Field(pattern="^(delete|move)$")
+    ids: list[int] = Field(min_length=1, max_length=500)
+    section_id: int | None = None
+
+
+@app.post("/api/history/batch", dependencies=[Depends(auth.require_api)])
+def history_batch(payload: HistoryBatch):
+    h = get_service().history
+    table = "parses" if payload.tab == "parses" else "downloads"
+    ids = list(set(payload.ids))
+    marks = ",".join("?" for _ in ids)
+    with h._lock, h.conn:
+        if payload.action == "delete":
+            # Never unlink media or expand a selection to other qualities.
+            cur = h.conn.execute(f"DELETE FROM {table} WHERE id IN ({marks})", ids)
+        else:
+            sid = payload.section_id
+            if sid is not None and not h.conn.execute("SELECT 1 FROM sections WHERE id=?", (sid,)).fetchone():
+                raise HTTPException(400, "分区不存在")
+            cur = h.conn.execute(f"UPDATE {table} SET section_id=? WHERE id IN ({marks})", [sid, *ids])
+        return {"affected": cur.rowcount}
 
 
 @app.delete("/api/history/{row_id}", dependencies=[Depends(auth.require_api)])
@@ -1218,6 +1266,7 @@ async def tg_hub_download(payload: TgHubDownloadIn):
             created.append(task)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    svc.integrations.media.bind_images(created)
     return {"tasks": created, "dedup_count": dedup_count}
 
 
@@ -1266,6 +1315,7 @@ async def tg_public_download(payload: TgPublicDownloadIn):
             created.append(task)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    svc.integrations.media.bind_images(created)
     return {"tasks": created, "dedup_count": dedup_count}
 
 

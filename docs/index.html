@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UMD-Web v0.2.0 — 自托管 Docker Web 媒体与网盘下载器</title>
+  <meta name="description" content="UMD-Web: Self-hosted Docker Web media & cloud-drive downloader based on link-downloader v2.9.7, with FFmpeg media toolbox, OpenList/WebDAV verified archiving, and open integrations." />
+  <style>
+    :root {
+      --bg: #faf9f6;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #f3f0ea;
+      --text: #1c1917;
+      --text-muted: #57534e;
+      --border: #e7e2d9;
+      --accent: #d97757;
+      --accent-hover: #c46243;
+      --accent-soft: rgba(217, 119, 87, 0.12);
+      --code-bg: #1e1b18;
+      --code-text: #f5f2eb;
+      --shadow: 0 8px 30px rgba(28, 25, 23, 0.06);
+      --radius: 16px;
+    }
+    [data-theme="dark"] {
+      --bg: #141312;
+      --bg-elevated: #1d1b19;
+      --bg-subtle: #262320;
+      --text: #f5f2eb;
+      --text-muted: #a8a29e;
+      --border: #2e2a27;
+      --accent: #e08263;
+      --accent-hover: #eb9376;
+      --accent-soft: rgba(224, 130, 99, 0.15);
+      --code-bg: #0e0d0c;
+      --code-text: #f5f2eb;
+      --shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+    }
+    [data-theme="oled"] {
+      --bg: #000000;
+      --bg-elevated: #0b0a0a;
+      --bg-subtle: #141312;
+      --text: #faf9f6;
+      --text-muted: #a19b95;
+      --border: #22201e;
+      --accent: #e48768;
+      --accent-hover: #f09a7d;
+      --accent-soft: rgba(228, 135, 104, 0.16);
+      --code-bg: #090909;
+      --code-text: #f5f2eb;
+      --shadow: 0 10px 36px rgba(0, 0, 0, 0.7);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+
+    /* Navbar */
+    header {
+      position: sticky; top: 0; z-index: 40;
+      backdrop-filter: blur(14px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 64px; gap: 16px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 1.05rem; color: var(--text);
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-mark {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: var(--accent); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 15px;
+    }
+    .nav-links { display: flex; align-items: center; gap: 20px; font-size: 0.92rem; }
+    .nav-links a { color: var(--text-muted); font-weight: 500; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .nav-controls { display: flex; align-items: center; gap: 8px; }
+    .pill-btn {
+      border: 1px solid var(--border); background: var(--bg-elevated);
+      color: var(--text); border-radius: 999px; padding: 6px 12px;
+      font-size: 0.82rem; font-weight: 600; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .pill-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Hero */
+    .hero { padding: 72px 0 48px; text-align: center; }
+    .badges {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+      margin-bottom: 22px;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 13px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 600;
+      background: var(--accent-soft); color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    }
+    .badge.neutral {
+      background: var(--bg-subtle); color: var(--text-muted);
+      border-color: var(--border);
+    }
+    h1 {
+      font-size: clamp(2.1rem, 4.4vw, 3.3rem);
+      line-height: 1.15; letter-spacing: -0.02em;
+      margin: 0 auto 18px; max-width: 820px;
+    }
+    .hero p.lead {
+      font-size: 1.08rem; color: var(--text-muted);
+      max-width: 720px; margin: 0 auto 30px;
+    }
+    .cta-row {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;
+      margin-bottom: 36px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 22px; border-radius: 12px;
+      font-weight: 600; font-size: 0.95rem;
+      border: 1px solid transparent; transition: all 0.15s ease;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); text-decoration: none; }
+    .btn-secondary {
+      background: var(--bg-elevated); color: var(--text);
+      border-color: var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--accent); text-decoration: none; }
+
+    /* Sections */
+    section { padding: 54px 0; }
+    .section-head { text-align: center; margin-bottom: 36px; }
+    .section-head h2 { font-size: 1.85rem; margin: 0 0 10px; letter-spacing: -0.01em; }
+    .section-head p { color: var(--text-muted); max-width: 640px; margin: 0 auto; }
+
+    /* Feature Grid */
+    .grid-3 {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 24px;
+      box-shadow: var(--shadow);
+    }
+    .card-tag {
+      display: inline-block; font-size: 0.75rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--accent); margin-bottom: 10px;
+    }
+    .card h3 { margin: 0 0 10px; font-size: 1.12rem; }
+    .card p { margin: 0; color: var(--text-muted); font-size: 0.94rem; }
+
+    /* Architecture Flow */
+    .flow {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px; align-items: stretch;
+    }
+    .flow-step {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px; position: relative;
+    }
+    .flow-num {
+      width: 26px; height: 26px; border-radius: 8px;
+      background: var(--accent-soft); color: var(--accent);
+      font-weight: 700; font-size: 0.85rem;
+      display: inline-flex; align-items: center; justify-content: center;
+      margin-bottom: 10px;
+    }
+    .flow-step h4 { margin: 0 0 6px; font-size: 1rem; }
+    .flow-step p { margin: 0; font-size: 0.86rem; color: var(--text-muted); }
+
+    /* Screenshots */
+    .shots {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 22px;
+    }
+    @media (max-width: 560px) { .shots { grid-template-columns: 1fr; } .nav-links { display: none; } }
+    .shot-card {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow);
+      cursor: zoom-in; transition: transform 0.18s ease;
+    }
+    .shot-card:hover { transform: translateY(-2px); }
+    .shot-card img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--border); }
+    .shot-cap { padding: 14px 18px; font-size: 0.9rem; font-weight: 600; color: var(--text); }
+    .shot-cap span { display: block; font-size: 0.82rem; font-weight: 400; color: var(--text-muted); margin-top: 2px; }
+
+    /* Code block */
+    .code-wrap {
+      position: relative; background: var(--code-bg); color: var(--code-text);
+      border-radius: 14px; padding: 20px 22px; overflow-x: auto;
+      border: 1px solid var(--border); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88rem; line-height: 1.6;
+    }
+    .copy-btn {
+      position: absolute; top: 12px; right: 12px;
+      background: rgba(255,255,255,0.1); color: #fff;
+      border: 1px solid rgba(255,255,255,0.18); border-radius: 8px;
+      padding: 5px 10px; font-size: 0.78rem; cursor: pointer;
+    }
+    .copy-btn:hover { background: var(--accent); border-color: var(--accent); }
+
+    /* Matrix */
+    .matrix {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+    }
+    .eco-item {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px 18px;
+    }
+    .eco-item strong { display: block; margin-bottom: 4px; font-size: 0.96rem; }
+    .eco-item span { font-size: 0.85rem; color: var(--text-muted); }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed; inset: 0; z-index: 100;
+      background: rgba(0,0,0,0.85); display: none;
+      align-items: center; justify-content: center; padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 95vw; max-height: 90vh; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+
+    footer {
+      border-top: 1px solid var(--border); padding: 36px 0 48px;
+      color: var(--text-muted); font-size: 0.88rem; text-align: center;
+    }
+    .footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; margin-bottom: 12px; }
+
+    [data-lang="en"] .zh { display: none; }
+    [data-lang="zh"] .en { display: none; }
+  </style>
+</head>
+<body data-lang="zh">
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <span class="brand-mark">U</span>
+        <span>UMD-Web</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features"><span class="zh">核心特性</span><span class="en">Features</span></a>
+        <a href="#architecture"><span class="zh">架构流程</span><span class="en">Architecture</span></a>
+        <a href="#screenshots"><span class="zh">界面预览</span><span class="en">Screenshots</span></a>
+        <a href="#deploy"><span class="zh">快速部署</span><span class="en">Quick Start</span></a>
+        <a href="#ecosystem"><span class="zh">开放生态</span><span class="en">Ecosystem</span></a>
+      </nav>
+      <div class="nav-controls">
+        <button class="pill-btn" id="langBtn" type="button">EN / 中文</button>
+        <button class="pill-btn" id="themeBtn" type="button">☀ Light</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="badges">
+          <span class="badge">UMD-Web v0.2.0</span>
+          <span class="badge neutral">Upstream: link-downloader v2.9.7</span>
+          <span class="badge neutral">Linux AMD64 &amp; ARM64 · GPL-3.0</span>
+        </div>
+        <h1>
+          <span class="zh">把一站式媒体与网盘下载器，<br/>优雅地搬进 NAS 与服务器浏览器</span>
+          <span class="en">Self-Hosted Docker Web Media<br/>&amp; Cloud-Drive Downloader</span>
+        </h1>
+        <p class="lead">
+          <span class="zh">基于开源 <strong>link-downloader v2.9.7</strong> 打造的 Docker Web 版：集成视频/图文/网盘/Telegram 下载、FFmpeg 裁剪合并、校验后删源归档流水线，以及协议中立的开放联动生态。</span>
+          <span class="en">Docker Web edition of <strong>link-downloader v2.9.7</strong>: video, cloud-drive &amp; Telegram downloads, built-in FFmpeg merge &amp; trim, verify-before-delete archiving, and a protocol-neutral integration hub.</span>
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#deploy"><span class="zh">30 秒 Docker 部署</span><span class="en">30s Docker Quick Start</span></a>
+          <a class="btn btn-secondary" href="https://github.com/RiSASic/umd-web" target="_blank" rel="noopener">GitHub Repository</a>
+          <a class="btn btn-secondary" href="https://github.com/RiSASic/umd-web/blob/main/docs/INTEGRATIONS.md" target="_blank" rel="noopener"><span class="zh">开放联动文档</span><span class="en">Integrations Docs</span></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2><span class="zh">v0.2.0 核心能力</span><span class="en">What's New in v0.2.0</span></h2>
+          <p><span class="zh">从解析下载、轻量剪辑到自动归档与第三方联动，一条完整且可审计的自托管媒体流水线。</span><span class="en">A complete, auditable self-hosted media pipeline from parsing and FFmpeg tools to verified archiving and open integrations.</span></p>
+        </div>
+        <div class="grid-3">
+          <div class="card">
+            <span class="card-tag">Upstream v2.9.7</span>
+            <h3><span class="zh">UC / 迅雷云盘与汽水音乐</span><span class="en">UC, Xunlei &amp; Qishui Music</span></h3>
+            <p><span class="zh">支持 UC/迅雷扫码与 Cookie 加密登录、子目录浏览与临时转存提示；汽水音乐内嵌元数据与歌词；Telegram 私聊筛选与附件批量勾选。</span><span class="en">Encrypted UC &amp; Xunlei login with subfolder navigation and transfer prompts, Qishui Music metadata/lyrics embedding, and Telegram private batch attachments.</span></p>
+          </div>
+          <div class="card">
+            <span class="card-tag">Open Integration Hub</span>
+            <h3><span class="zh">限权 API Key 与 Homepage 遥测</span><span class="en">Scoped API Keys &amp; Homepage</span></h3>
+            <p><span class="zh">按最小权限签发 API Key 并暴露 OpenAPI 3.1；脱敏遥测接口直连 Homepage 卡片；支持 Jellyfin / Komga / n8n / Bark 事件驱动 HTTP Action。</span><span class="en">Least-privilege API keys, OpenAPI 3.1 schema, privacy-safe Homepage telemetry widget, and event-driven HTTP Actions for Jellyfin, Komga, n8n, and Bark.</span></p>
+          </div>
+          <div class="card">
+            <span class="card-tag">Archive Pipeline</span>
+            <h3><span class="zh">可插拔归档与校验后删源</span><span class="en">Verified Multi-Target Archiving</span></h3>
+            <p><span class="zh">支持 OpenList Native（分块流式上传 + 远端任务核验）、WebDAV 与 Local 路由；默认保源，开启删源策略仅在核验通过且源文件未变时执行。</span><span class="en">Route downloads to OpenList Native, WebDAV, or Local storage with remote verification, synchronized sidecar bundles, and archive-only retries.</span></p>
+          </div>
+          <div class="card">
+            <span class="card-tag">FFmpeg Toolbox</span>
+            <h3><span class="zh">多选无损合并、裁剪与画质诊断</span><span class="en">FFmpeg Merge, Trim &amp; Diagnostics</span></h3>
+            <p><span class="zh">媒体库多选拖拽排序，参数一致无损合并、不一致确认重编码；支持关键帧/精准裁剪；解析卡片直观展示编码、码率、流类型与账号提示。</span><span class="en">Drag-reorder lossless or normalized clip merging, keyframe/exact trimming in a bounded queue, and actionable stream quality diagnostics.</span></p>
+          </div>
+          <div class="card">
+            <span class="card-tag">Post-Processing</span>
+            <h3><span class="zh">Sidecar 产物、外部 Worker 与 BT 委托</span><span class="en">Sidecars, External Workers &amp; BT</span></h3>
+            <p><span class="zh">内置生成 Jellyfin NFO、Komga CBZ 与 RAG Markdown/TXT；协议中立外部处理器契约对接 Whisper/OCR；支持磁力/种子一键委托 qBittorrent / Aria2。</span><span class="en">Generate Jellyfin NFO, Komga CBZ, and Markdown/TXT transcripts; plug in external Whisper/OCR workers; delegate magnets/torrents to qBittorrent or Aria2.</span></p>
+          </div>
+          <div class="card">
+            <span class="card-tag">Hardened Container</span>
+            <h3><span class="zh">安全加固与热备回滚</span><span class="en">Security &amp; Operations</span></h3>
+            <p><span class="zh">非 root UID 1000、`init: true`、`shm_size: 512m`；强制强密码初始化、AES-256-GCM 凭据加密，内置 SQLite 在线热备、升级与回滚脚本。</span><span class="en">Non-root UID 1000, init zombie reaping, 512 MiB Chromium shm, mandatory strong admin setup, AES-256-GCM encryption, and hot SQLite backup scripts.</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <h2><span class="zh">端到端处理流水线</span><span class="en">End-to-End Media Pipeline</span></h2>
+          <p><span class="zh">默认零外部依赖、零静默外发，按需逐层开启归档、后处理与事件联动。</span><span class="en">Zero unsolicited outbound traffic by default; enable archiving, post-processing, and webhooks on demand.</span></p>
+        </div>
+        <div class="flow">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <h4><span class="zh">解析与输入</span><span class="en">Ingest &amp; Parse</span></h4>
+            <p><span class="zh">视频 / 图文 / 汽水音乐 / 百度·夸克·UC·迅雷网盘 / Telegram / 磁力委托</span><span class="en">Videos, galleries, Qishui Music, Cloud Drives, Telegram &amp; BT delegation</span></p>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <h4><span class="zh">核心引擎下载</span><span class="en">Dual-Core Engine</span></h4>
+            <p><span class="zh">Python yt-dlp + Deno + Go pan-engine，共享全局限速、定时切速与多网卡绑定</span><span class="en">Python yt-dlp + Deno + Go pan-engine with shared rate limits &amp; schedules</span></p>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <h4><span class="zh">工具箱与后处理</span><span class="en">Toolbox &amp; Sidecars</span></h4>
+            <p><span class="zh">FFmpeg 合并/裁剪、Jellyfin NFO、Komga CBZ、Markdown 字幕与外部 Worker</span><span class="en">FFmpeg merge/trim, NFO, CBZ, Markdown transcripts &amp; external workers</span></p>
+          </div>
+          <div class="flow-step">
+            <div class="flow-num">4</div>
+            <h4><span class="zh">核验归档与联动</span><span class="en">Verify &amp; Notify</span></h4>
+            <p><span class="zh">OpenList / WebDAV / Local 核验入库 → 触发 Jellyfin / Komga / n8n / Homepage</span><span class="en">OpenList / WebDAV / Local verified upload → trigger Jellyfin, Komga, n8n &amp; Homepage</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <div class="container">
+        <div class="section-head">
+          <h2><span class="zh">界面预览（脱敏演示数据）</span><span class="en">Interface Preview (Sanitized Demo)</span></h2>
+          <p><span class="zh">点击任意截图查看大图；右上角可实时切换浅色 / 深色 / OLED 纯黑主题体验视觉风格。</span><span class="en">Click any screenshot to zoom. Toggle Light / Dark / OLED theme in the top bar.</span></p>
+        </div>
+        <div class="shots">
+          <div class="shot-card" data-zoom="assets/v020-home-diagnostics.png">
+            <img src="assets/v020-home-diagnostics.png" alt="Home Parse and Quality Diagnostics" loading="lazy" />
+            <div class="shot-cap">
+              <span class="zh">首页解析与画质诊断（浅色主题）<span>展示多清晰度流详情、编码/码率与受限画质账号提示</span></span>
+              <span class="en">Home Parse &amp; Quality Diagnostics (Light)<span>Multi-stream specs, codec/bitrate badges, and guest-quality hints</span></span>
+            </div>
+          </div>
+          <div class="shot-card" data-zoom="assets/v020-library-merge.png">
+            <img src="assets/v020-library-merge.png" alt="Media Library and Merge Modal" loading="lazy" />
+            <div class="shot-cap">
+              <span class="zh">媒体库归档状态与 FFmpeg 合并弹窗<span>支持多选拖拽排序、无损合并或确认重编码及归档重试</span></span>
+              <span class="en">Media Library &amp; FFmpeg Merge Modal<span>Drag-reorder multi-clip lossless/normalized merge &amp; archive status</span></span>
+            </div>
+          </div>
+          <div class="shot-card" data-zoom="assets/v020-integrations-hub.png">
+            <img src="assets/v020-integrations-hub.png" alt="Integrations Hub" loading="lazy" />
+            <div class="shot-cap">
+              <span class="zh">开放联动控制台<span>统一管理限权 API Key、存储节点、路由规则、事件动作与外部处理器</span></span>
+              <span class="en">Open Integration Hub<span>Manage scoped API keys, storage targets, routing rules, actions &amp; workers</span></span>
+            </div>
+          </div>
+          <div class="shot-card" data-zoom="assets/v020-oled-dark.png">
+            <img src="assets/v020-oled-dark.png" alt="OLED Pure Black Theme" loading="lazy" />
+            <div class="shot-cap">
+              <span class="zh">OLED 纯黑主题与陶土橙强调色<span>桌面与移动端一致的高对比夜间视觉体验</span></span>
+              <span class="en">OLED Pure Black Theme<span>High-contrast pure-black aesthetic with terracotta accents</span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="deploy">
+      <div class="container">
+        <div class="section-head">
+          <h2><span class="zh">Docker Compose 快速部署</span><span class="en">Quick Start with Docker Compose</span></h2>
+          <p><span class="zh">官方多架构镜像托管于 GHCR，附带 SPDX SBOM 与 GitHub Build Provenance 签名验证。</span><span class="en">Official multi-arch GHCR images with SPDX SBOM and signed GitHub Build Provenance.</span></p>
+        </div>
+        <div class="code-wrap">
+          <button class="copy-btn" type="button" data-copy="deployCode"><span class="zh">复制命令</span><span class="en">Copy</span></button>
+<pre id="deployCode" style="margin:0">mkdir -p umd-web &amp;&amp; cd umd-web
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/RiSASic/umd-web/main/.env.example
+cp .env.example .env
+
+mkdir -p data downloads runtime
+sudo chown -R 1000:1000 data downloads runtime
+
+docker compose up -d
+# Open http://your-server-ip:8090/ to complete first-run admin setup</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="ecosystem">
+      <div class="container">
+        <div class="section-head">
+          <h2><span class="zh">开放联动生态矩阵</span><span class="en">Open Integration Ecosystem</span></h2>
+          <p><span class="zh">全部基于标准 HTTP / WebDAV / 共享目录契约，不绑定特定厂商或封闭插件。</span><span class="en">Built on open HTTP, WebDAV, and shared-volume contracts with zero vendor lock-in.</span></p>
+        </div>
+        <div class="matrix">
+          <div class="eco-item"><strong>Homepage</strong><span><span class="zh">customapi 实时遥测卡片（stats:read 最小权限）</span><span class="en">customapi telemetry widget (stats:read scope)</span></span></div>
+          <div class="eco-item"><strong>OpenList / AList</strong><span><span class="zh">原生分块上传、异步任务轮询与远端大小核验</span><span class="en">Native chunked upload, async task polling &amp; verification</span></span></div>
+          <div class="eco-item"><strong>WebDAV / Local NAS</strong><span><span class="zh">支持 copy / hardlink / move 与模板目录归档</span><span class="en">copy / hardlink / move &amp; templated path routing</span></span></div>
+          <div class="eco-item"><strong>Jellyfin / Emby</strong><span><span class="zh">自动生成 NFO / 封面 / 字幕并触发媒体库刷新</span><span class="en">NFO, poster &amp; subtitle sidecars + Library Refresh</span></span></div>
+          <div class="eco-item"><strong>Komga</strong><span><span class="zh">图集自动打包 CBZ（ComicInfo.xml）并触发扫库</span><span class="en">Auto CBZ packaging (ComicInfo.xml) + library scan</span></span></div>
+          <div class="eco-item"><strong>qBittorrent / Aria2</strong><span><span class="zh">首页与 API 一键委托磁力链接或 .torrent 种子</span><span class="en">Magnet &amp; torrent delegation from Web UI or REST API</span></span></div>
+          <div class="eco-item"><strong>n8n / Bark / Webhooks</strong><span><span class="zh">全生命周期事件推送与指数退避重试审计</span><span class="en">Lifecycle webhooks with exponential backoff retries</span></span></div>
+          <div class="eco-item"><strong>External Workers</strong><span><span class="zh">一次性回调令牌对接 Whisper、OCR 与自定义处理</span><span class="en">One-time callback token for Whisper, OCR &amp; custom jobs</span></span></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true">
+    <img id="lightboxImg" src="" alt="Preview" />
+  </div>
+
+  <footer>
+    <div class="container">
+      <div class="footer-links">
+        <a href="https://github.com/RiSASic/umd-web" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/RiSASic/umd-web/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/RiSASic/umd-web/blob/main/README.md" target="_blank" rel="noopener">README (中文)</a>
+        <a href="https://github.com/RiSASic/umd-web/blob/main/README_EN.md" target="_blank" rel="noopener">README (EN)</a>
+        <a href="https://github.com/RiSASic/umd-web/blob/main/docs/INTEGRATIONS.md" target="_blank" rel="noopener">INTEGRATIONS</a>
+        <a href="https://github.com/RiSASic/umd-web/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+        <a href="https://github.com/MoyerZhang-Claude/link-downloader" target="_blank" rel="noopener">Upstream: link-downloader</a>
+      </div>
+      <div>UMD-Web v0.2.0 · GPL-3.0-only · Based on MoyerZhang-Claude/link-downloader (v2.9.7)</div>
+    </div>
+  </footer>
+
+  <script>
+    const themes = ['light', 'dark', 'oled'];
+    const themeLabels = { light: '☀ Light', dark: '☾ Dark', oled: '● OLED' };
+    let tIdx = 0;
+    const themeBtn = document.getElementById('themeBtn');
+    themeBtn.addEventListener('click', () => {
+      tIdx = (tIdx + 1) % themes.length;
+      const t = themes[tIdx];
+      document.documentElement.setAttribute('data-theme', t);
+      themeBtn.textContent = themeLabels[t];
+    });
+
+    const langBtn = document.getElementById('langBtn');
+    langBtn.addEventListener('click', () => {
+      const next = document.body.getAttribute('data-lang') === 'zh' ? 'en' : 'zh';
+      document.body.setAttribute('data-lang', next);
+      document.documentElement.lang = next === 'zh' ? 'zh-CN' : 'en';
+    });
+
+    document.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const text = document.getElementById(btn.dataset.copy).textContent;
+        await navigator.clipboard.writeText(text);
+        const old = btn.innerHTML;
+        btn.textContent = '✓ Copied';
+        setTimeout(() => { btn.innerHTML = old; }, 1600);
+      });
+    });
+
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lightboxImg');
+    document.querySelectorAll('.shot-card').forEach(card => {
+      card.addEventListener('click', () => {
+        lbImg.src = card.dataset.zoom;
+        lb.classList.add('open');
+      });
+    });
+    lb.addEventListener('click', () => lb.classList.remove('open'));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('open'); });
+  </script>
+</body>
+</html>

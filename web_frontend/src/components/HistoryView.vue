@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import Toolbox from './integrations/Toolbox.vue'
+import ArchiveBadge from './integrations/ArchiveBadge.vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtBytes, fmtDur, fmtTime, type HistoryItem } from '../api'
 import { showToast, store, updateSetting } from '../store'
 
@@ -13,18 +15,51 @@ const previewMeta = ref<any>(null)
 const metaLoading = ref(false)
 const thumbFailed = ref<Record<number, boolean>>({})
 
+const tools = ref<InstanceType<typeof Toolbox>>()
+const player = ref<HTMLVideoElement>()
+const selected = ref<number[]>([])
+const destination = ref<number|null>(null)
+const jobs = ref<any[]>([])
+async function archives() {
+  if(subTab.value!=='downloads'||!items.value.length) return
+  jobs.value=await api.post('/api/integrations/history',{ids:items.value.map(i=>i.id)})
+}
+watch(items,archives)
+const ticker=window.setInterval(archives,6000)
+onUnmounted(()=>clearInterval(ticker))
+async function retryArchives(){
+  const ids=jobs.value.filter(j=>selected.value.includes(j.history_id)&&j.status==='ARCHIVE_FAILED').map(j=>j.id)
+  if(!ids.length)return showToast('未选中失败归档')
+  await api.post('/api/integrations/retry',{ids})
+  await archives()
+}
+let revision = 0
+async function batch(action: 'move'|'delete') {
+  if (!selected.value.length || (action === 'delete' && !confirm('删除所选历史记录？磁盘文件将保留。'))) return
+  try {
+    const r = await api.post<{affected:number}>('/api/history/batch', {
+      tab:subTab.value, ids:selected.value, action, section_id:destination.value
+    })
+    showToast('已处理 ' + r.affected + ' 条记录')
+    await load()
+  } catch(e) { showToast((e as Error).message) }
+}
+
 async function load() {
+  const current = ++revision
+  selected.value = []
   loading.value = true
   try {
     const p = new URLSearchParams({ tab: subTab.value, limit: '200' })
     if (search.value.trim()) p.set('search', search.value.trim())
     if (store.sectionFilter) p.set('section', String(store.sectionFilter))
     const r = await api.get<{ items: HistoryItem[] }>(`/api/history?${p.toString()}`)
+    if (current !== revision) return
     items.value = r.items || []
   } catch (e) {
     showToast((e as Error).message)
   } finally {
-    loading.value = false
+    if (current === revision) loading.value = false
   }
 }
 
@@ -78,7 +113,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-wrap">
+  <div class="page-wrap media-library">
     <div class="page-header">
       <div class="row">
         <h1 class="page-h1 serif">媒体库</h1>
@@ -107,6 +142,21 @@ onMounted(load)
       <button class="btn" @click="load">搜索</button>
     </div>
 
+    <div class="batch-bar row">
+    <template v-if="items.length && !loading">
+      <button class="btn small" @click="selected = selected.length === items.length ? [] : items.map(it=>it.id)">
+        {{ selected.length === items.length ? '取消全选' : '全选本页' }} ({{ selected.length }})
+      </button>
+      <template v-if="selected.length"><select v-model="destination" class="select">
+        <option :value="null">移出分区</option>
+        <option v-for="s in store.sections" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </select>
+      <button class="btn small" :disabled="!selected.length" @click="batch('move')">批量移动</button>
+      <button v-if="subTab==='downloads'" class="btn small" :disabled="!selected.length" @click="retryArchives">仅重试归档</button>
+      <button class="btn small danger" :disabled="!selected.length" @click="batch('delete')">批量删记录</button>
+      </template></template>
+      <Toolbox v-if="subTab==='downloads'" ref="tools" :selection="selected.map(id=>items.find(it=>it.id===id)!).filter(Boolean)" @refresh="load" />
+    </div>
     <div v-if="loading" class="empty-box">加载中…</div>
     <div v-else-if="!items.length" class="empty-box">暂无记录</div>
 
@@ -115,10 +165,12 @@ onMounted(load)
       <div
         v-for="it in items"
         :key="it.id"
-        class="card"
+        class="card tile"
+        :class="{picked:selected.includes(it.id)}"
         style="padding: 0; overflow: hidden; margin-bottom: 0; cursor: pointer"
         @click="it.exists ? openPreview(it) : null"
       >
+        <input type="checkbox" v-model="selected" :value="it.id" :aria-label="'选择 '+it.title" @click.stop />
         <div style="width: 100%; aspect-ratio: 16 / 9; background: var(--subtle); display: flex; align-items: center; justify-content: center; overflow: hidden">
           <img
             v-if="it.exists && !thumbFailed[it.id]"
@@ -133,10 +185,12 @@ onMounted(load)
           <div style="font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
             {{ it.title || it.url }}
           </div>
+
           <div class="row hint" style="margin-top: 5px; font-size: 12px">
             <span class="tag">{{ it.platform }}</span>
             <span v-if="it.size">{{ fmtBytes(it.size) }}</span>
-            <span style="margin-left: auto">{{ fmtTime(it.ts) }}</span>
+            <span>{{ fmtTime(it.ts) }}</span>
+            <ArchiveBadge v-if="subTab==='downloads'" :hid="it.id" :title="it.title || it.url" :exists="!!it.exists" :video="/\.(mp4|mkv|webm|mov|avi|ts|flv|m4v|mpeg|mpg)$/i.test(it.filepath || '')" @process="tools?.open($event,[it])" :jobs="jobs.filter(j=>j.history_id===it.id)" @refresh="archives" />
           </div>
         </div>
       </div>
@@ -146,14 +200,17 @@ onMounted(load)
     <div v-else>
       <div v-for="it in items" :key="it.id" class="card">
         <div class="row spread" style="align-items: flex-start">
+          <input type="checkbox" v-model="selected" :value="it.id" :aria-label="'选择 '+it.title" />
           <div style="flex: 1; min-width: 0">
             <div style="font-weight: 600; word-break: break-word">{{ it.title || it.url }}</div>
+
             <div class="row hint" style="margin-top: 5px">
               <span class="tag">{{ it.platform }}</span>
               <span v-if="it.uploader">{{ it.uploader }}</span>
               <span v-if="it.quality">{{ it.quality }}</span>
               <span v-if="it.size">{{ fmtBytes(it.size) }}</span>
               <span>{{ fmtTime(it.ts) }}</span>
+            <ArchiveBadge v-if="subTab==='downloads'" :hid="it.id" :title="it.title || it.url" :exists="!!it.exists" :video="/\.(mp4|mkv|webm|mov|avi|ts|flv|m4v|mpeg|mpg)$/i.test(it.filepath || '')" @process="tools?.open($event,[it])" :jobs="jobs.filter(j=>j.history_id===it.id)" @refresh="archives" />
             </div>
           </div>
           <div class="row" style="flex-shrink: 0">
@@ -172,12 +229,12 @@ onMounted(load)
           <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ previewItem.title }}</div>
           <button class="btn icon-only" @click="previewItem = null">✕</button>
         </div>
-        <video
+        <video ref="player"
           v-if="['mp4', 'webm', 'mkv', 'mov'].includes(fileExt(previewItem.filepath))"
           controls
           playsinline
           preload="metadata"
-          style="width: 100%; max-height: 55vh; border-radius: 10px; background: #000"
+          style="width: 100%; max-height: 55vh; border-radius: 10px; background: var(--subtle)"
           :src="`/api/files/${previewItem.id}`"
         ></video>
         <audio
@@ -206,6 +263,7 @@ onMounted(load)
 
         <div class="hint mono" style="margin-top: 8px; word-break: break-all">{{ previewItem.filepath }}</div>
         <div class="row" style="margin-top: 14px">
+          <button class="btn" v-if="player" @click="tools?.open('trim',[previewItem],Number(player.currentTime.toFixed(3))); previewItem=null">快速裁剪</button>
           <a class="btn primary" :href="`/api/files/${previewItem.id}?download=1`">下载到本机</a>
           <button class="btn danger" @click="delItem(previewItem, true)">删除磁盘文件</button>
         </div>
@@ -213,3 +271,18 @@ onMounted(load)
     </div>
   </div>
 </template>
+<style scoped>
+.tile {position:relative}
+.tile.picked {border-color:var(--accent)}
+.tile > input[type=checkbox] {position:absolute;top:10px;left:10px;box-shadow:var(--shadow);outline:3px solid var(--surface)}
+.tile > input[type=checkbox]:focus-visible {outline-color:var(--accent)}
+.tile .row {gap:6px}
+.tile :deep(.btn.icon-only) {margin-left:auto}
+.batch-bar {padding:10px 0;margin-bottom:12px;border-block:1px solid var(--border);gap:6px}
+.batch-bar :deep(.btn),.batch-bar .select {min-height:36px}
+.batch-bar .select {max-width:180px}
+@media(max-width:760px){
+.batch-bar {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.batch-bar :deep(.btn),.batch-bar .select {min-height:44px;max-width:100%;padding-inline:4px}
+}
+</style>

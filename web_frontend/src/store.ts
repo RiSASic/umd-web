@@ -8,8 +8,8 @@ export const store = reactive({
   needsSetup: false,
   loggedIn: false,
   user: { id: 0, username: '' },
-  version: '0.1.0',
-  upstreamVersion: '2.8.1',
+  version: '0.2.0',
+  upstreamVersion: '2.9.7',
   greeting: '你好',
 
   // 导航与壳层状态（桌面侧栏 / 手机抽屉 / 设置浮层 / 搜索浮层）
@@ -20,7 +20,7 @@ export const store = reactive({
   settingsOpen: false,
   pendingX: '',
   tgBrowse: false,
-  settingsTab: 'accounts' as 'accounts' | 'other' | 'x' | 'youtube' | 'general' | 'download' | 'network' | 'pan' | 'telegram' | 'bilibili' | 'backup' | 'security',
+  settingsTab: 'accounts' as 'accounts' | 'other' | 'x' | 'youtube' | 'general' | 'download' | 'network' | 'pan' | 'telegram' | 'bilibili' | 'backup' | 'security' | 'integrations',
   searchOpen: false,
   mobileSheetOpen: false,
 
@@ -90,8 +90,8 @@ export async function checkAuth(): Promise<void> {
 
 export async function loadBootstrap(): Promise<void> {
   const b = await api.get<any>('/api/bootstrap')
-  store.version = b.version || '0.1.0'
-  store.upstreamVersion = b.upstream_version || '2.8.1'
+  store.version = b.version || '0.2.0'
+  store.upstreamVersion = b.upstream_version || '2.9.7'
   store.user = b.user || store.user
   store.greeting = b.greeting || '你好'
   store.settings = b.settings || {}

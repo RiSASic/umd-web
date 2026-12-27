@@ -1,8 +1,85 @@
+import base64
 import json
+import logging
 import os
 import shutil
 import sys
+import tempfile
+import threading
 from dataclasses import asdict, dataclass, field, fields
+
+from . import secure_store, fsutil
+
+_PRIVATE = ('proxy', 'yt_api_key')
+
+
+# 各次写入虽然用独立临时文件，Windows 上并发替换同一目标仍可能互相拒绝。
+_settings_lock = threading.Lock()
+
+
+def _write_settings(data, locked=()):
+    with _settings_lock:
+        _store_settings(data, locked)
+
+
+def _store_settings(data, locked):
+    for key in _PRIVATE:
+        value = data.get(key)
+        slot = 'encrypted_' + key
+        if value:
+            if not secure_store.available():
+                raise OSError('当前设备无法加密网络设置')
+            blob = secure_store.protect(value.encode('utf-8'))
+            data['extra'][slot] = base64.b64encode(blob).decode('ascii')
+            data[key] = ''
+        elif key not in locked:
+            data['extra'].pop(slot, None)
+    write_json(CONFIG_PATH, data, indent=2)
+
+
+# 文件无法读取或原件没备份成功时，本次启动宁可不保存，也不能把唯一的原件覆盖掉。
+_blocked = set()
+
+
+def check_writable(path):
+    if os.fspath(path) in _blocked:
+        raise OSError('原文件无法读取或备份，未覆盖：' + os.fspath(path))
+
+
+def write_json(path, data, **options):
+    check_writable(path)
+    fsutil.write_json(path, data, unique=True, ensure_ascii=False, **options)
+
+
+def preserve_broken(path):
+    path = os.fspath(path)
+    try:
+        with open(path, 'rb') as src, tempfile.NamedTemporaryFile(
+                dir=os.path.dirname(path), prefix=os.path.basename(path) + '.broken-', delete=False) as dst:
+            shutil.copyfileobj(src, dst)
+        logging.getLogger(__name__).warning('文件有损坏，原件已另存：%s', dst.name)
+    except OSError:
+        _blocked.add(path)
+        logging.getLogger(__name__).exception('保留原件失败，禁止覆盖：%s', path)
+
+
+def read_json(path, kind):
+    path = os.fspath(path)
+    try:
+        with open(path, encoding='utf-8') as f:
+            obj = json.load(f)
+        if isinstance(obj, kind):
+            return obj
+    except FileNotFoundError:
+        return kind()
+    except OSError:
+        _blocked.add(path)
+        logging.getLogger(__name__).exception('无法读取，禁止覆盖：%s', path)
+        return kind()
+    except (ValueError, RecursionError):
+        pass
+    preserve_broken(path)
+    return kind()
 
 
 def app_root():
@@ -147,6 +224,19 @@ DANMAKU_AREAS = {          # 弹幕显示范围：画面高度的百分之几（
 BROWSERS = ['firefox', 'edge', 'chrome', 'brave', 'opera', 'vivaldi', 'chromium']
 
 
+def recent_folders(paths):
+    """只整理记录，不在启动和打开菜单时访问可能已断开的设备。"""
+    unique = {}
+    for path in paths:
+        if not isinstance(path, str) or '\0' in path or not os.path.isabs(path):
+            continue
+        path = os.path.normpath(path)
+        unique.setdefault(os.path.normcase(path), path)
+        if len(unique) == 10:
+            break
+    return list(unique.values())
+
+
 @dataclass
 class Settings:
     download_dir: str = DEFAULT_DOWNLOAD_DIR
@@ -154,6 +244,7 @@ class Settings:
     fragment_threads: int = 8     # 分片格式（HLS / DASH）同时下几片
     connections: int = 8          # 直链格式每个文件同时用几条连接（多连接下载，1 = 不用）
     filename_template: str = 'title_quality'
+    default_quality: int = 0
     codec_preference: str = 'compat'
     proxy: str = ''               # 空 = 跟随系统代理
     login_browser: str = ''       # 登录网站用哪个浏览器：空 = 自动（Edge 优先）/ Edge / Chrome / Brave（app/browser.py）
@@ -187,6 +278,7 @@ class Settings:
     cloud_keep_local: bool = True   # 上传完保留本地文件（关掉则移到回收站）
     check_app_update: bool = True   # 启动时检查软件新版本（GitHub 发布页）
     skip_app_version: str = ''      # 用户选了「跳过这个版本」的版本号
+    ai_login: bool = False          # AI 助手解析时用软件里登录的网站（link_agent/desktop.py 直接读设置文件里的这一项）
     save_subs: bool = True        # 字幕（B站 CC / YouTube 等）
     sub_langs: str = 'zh_orig'
     embed_subs: bool = False      # 把字幕放进视频文件里（播放器的字幕菜单里开关），不另存 .srt
@@ -206,48 +298,85 @@ class Settings:
     preset: str = 'pick'          # 输入框下方的清晰度预设
     window_geometry: str = ''
     extra: dict = field(default_factory=dict)
+    recent_dirs: list = field(default_factory=list)
+
+    def __post_init__(self):
+        self._locked = set()
 
     @classmethod
     def load(cls):
-        data = {}
-        try:
-            with open(CONFIG_PATH, encoding='utf-8') as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            pass
-        names = {f.name for f in fields(cls)}
-        s = cls(**{k: v for k, v in data.items() if k in names})
+        data = read_json(CONFIG_PATH, dict)
+        s = cls()
+        choices = dict(filename_template=FILENAME_TEMPLATES, codec_preference=CODEC_PREFERENCES,
+                       sub_langs=SUB_LANG_MODES, danmaku_area=DANMAKU_AREAS, subfolder=SUBFOLDER_MODES,
+                       cookie_mode=COOKIE_MODES, core_channel=('stable', 'nightly'), theme=('system', 'light', 'dark'))
+        broken = False
+        for f in fields(cls):
+            k = f.name
+            if k not in data:
+                continue
+            v = data[k]
+            if (type(v) is not f.type or (k in choices and v not in choices[k])
+                    or (type(v) is int and abs(v) > 2**31 - 1) or (isinstance(v, str) and '\0' in v)):
+                broken = True
+                continue
+            setattr(s, k, v)
+        if broken:
+            preserve_broken(CONFIG_PATH)
+        s.recent_dirs = recent_folders(s.recent_dirs)
         if data and 'tour_shown' not in data:     # 从旧版升级的老用户：不弹新手引导
             s.tour_shown = True
-        if s.filename_template not in FILENAME_TEMPLATES:
-            s.filename_template = 'title_quality'
-        if s.codec_preference not in CODEC_PREFERENCES:
-            s.codec_preference = 'compat'
-        if s.sub_langs not in SUB_LANG_MODES:
-            s.sub_langs = 'zh_orig'
-        if s.danmaku_area not in DANMAKU_AREAS:
-            s.danmaku_area = 75
-        if s.subfolder not in SUBFOLDER_MODES:
-            s.subfolder = 'none'
-        if s.cookie_mode not in COOKIE_MODES:
-            s.cookie_mode = 'none'
-        if s.core_channel not in ('stable', 'nightly'):
-            s.core_channel = 'stable'
-        if s.theme not in ('system', 'light', 'dark'):
-            s.theme = 'system'
         s.max_concurrent = min(max(int(s.max_concurrent or 3), 1), 10)
+        old_extra = dict(s.extra) if any(getattr(s, name) for name in _PRIVATE) else None
         if data.get('fragment_threads') == 4 and not s.extra.get('frag8'):
             s.fragment_threads = 8      # 2.7.1 及以前默认 4：没改过的跟着新的默认走（服务器远、延迟高时快一倍多）
-        s.extra['frag8'] = True         # 以后用户自己改成 4 的不再动
+        s.extra['frag8'] = True
+        migrate = False
+        for key in _PRIVATE:
+            if getattr(s, key):
+                migrate = True
+                continue
+            encoded = s.extra.get('encrypted_' + key)
+            if encoded:
+                try:
+                    blob = base64.b64decode(encoded, validate=True)
+                    if not blob.startswith(secure_store.MAGIC):
+                        raise ValueError
+                    setattr(s, key, secure_store.unprotect(blob).decode('utf-8'))
+                except (OSError, ValueError, TypeError):
+                    s._locked.add(key)   # 当前用户解不开，保存别的设置也要保留原件
+        if migrate and secure_store.available():
+            try:
+                # 只替换这两个值，其他旧字段保持原样。旧版保存设置也会保留 extra。
+                out = dict(data, extra=old_extra)
+                for key in _PRIVATE:
+                    out[key] = getattr(s, key)
+                _write_settings(out, s._locked)
+            except OSError as e:
+                logging.getLogger(__name__).warning('网络设置未能加密，保留原文件：%s', e)         # 以后用户自己改成 4 的不再动
         s.fragment_threads = min(max(int(s.fragment_threads or 8), 1), 16)
         s.connections = min(max(int(s.connections or 8), 1), 32)
         return s
 
     def save(self):
-        tmp = CONFIG_PATH + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(asdict(self), f, ensure_ascii=False, indent=2)
-        os.replace(tmp, CONFIG_PATH)
+        data = asdict(self)
+        _write_settings(data, self._locked)
+        for key in _PRIVATE:
+            if getattr(self, key):
+                self._locked.discard(key)
+
+
+def exe_name(name):
+    """可执行文件名：Windows 带 .exe，其他系统不带。"""
+    return name + ('.exe' if os.name == 'nt' else '')
+
+
+def bundled_ffmpeg_dir():
+    """安装版用该版本自己的工具。根目录里的旧版可能在后台被清理，不能拿来代替。"""
+    base = os.path.normpath(getattr(sys, '_MEIPASS', ROOT))
+    if os.path.basename(base) == '_internal':  # 免安装版
+        base = ROOT
+    return os.path.join(base, 'ffmpeg')
 
 
 def ffmpeg_dir():
@@ -272,3 +401,9 @@ def ffprobe_bin():
     exe = 'ffprobe.exe' if os.name == 'nt' else 'ffprobe'
     d = ffmpeg_dir()
     return os.path.join(d, exe) if d else exe
+
+
+def ffmpeg_executable(name='ffmpeg'):
+    """打包版始终指定本版程序的绝对路径。只有源码运行时才允许用系统安装的工具。"""
+    folder = bundled_ffmpeg_dir() if getattr(sys, '_MEIPASS', None) else ffmpeg_dir()
+    return os.path.join(folder or '', exe_name(name))

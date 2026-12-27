@@ -283,7 +283,7 @@ class Traffic:
             self.acquire(key,platform,pause,lambda:task._stop,
                          task.live or task.section)
             if getattr(task,"stage_dir",""):
-                storage.resolve_authorized_dir(task.stage_dir,create=True)
+                task.files.stage = str(storage.resolve_authorized_dir(task.stage_dir,create=True))
             if task._stop:
                 raise InterruptedError()
             task.stage = ""

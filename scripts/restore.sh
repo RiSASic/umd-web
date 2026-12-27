@@ -51,7 +51,7 @@ PY
 
 echo "[umd-web] Stopping umd-web for consistent restore..."
 if [ -f "$COMPOSE_FILE" ]; then
-    docker compose -f "$COMPOSE_FILE" stop umd-web 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" stop umd-web
 fi
 
 mkdir -p "$DATA_DIR/secrets"
@@ -65,7 +65,7 @@ for secret_file in master.key outbound_policy.bin tg_hub_session.bin; do
     [ -f "$DATA_DIR/secrets/$secret_file" ] && chmod 600 "$DATA_DIR/secrets/$secret_file" || true
 done
 
-if [ -f "$COMPOSE_FILE" ]; then
+if [ -f "$COMPOSE_FILE" ] && [ "${UMD_RESTORE_NO_START:-0}" != 1 ]; then
     echo "[umd-web] Starting umd-web..."
     docker compose -f "$COMPOSE_FILE" up -d umd-web
 fi

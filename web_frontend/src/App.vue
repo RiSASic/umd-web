@@ -9,6 +9,7 @@ import ParseCards from './components/ParseCards.vue'
 import SettingsOverlay from './components/SettingsOverlay.vue'
 import SparkLogo from './components/SparkLogo.vue'
 import TelegramView from './components/TelegramView.vue'
+import Delegate from './components/integrations/Delegate.vue'
 import { doLogout, showToast, store, updateSetting } from './store'
 
 const sourceIcons = {
@@ -30,6 +31,7 @@ function settings(tab: typeof store.settingsTab = 'accounts') {
   store.settingsOpen = true
 }
 const inputText = ref('')
+const delegate = ref<InstanceType<typeof Delegate>>()
 const submitting = ref(false)
 const searchQ = ref('')
 const searchResults = ref<any[]>([])
@@ -47,10 +49,15 @@ const panSections = computed(() => store.sections.filter((s) => s.kind === 'pan'
 async function submitParse() {
   const text = inputText.value.trim()
   if (!text) return
+  if (delegate.value && /^(?:magnet:\?\S+|https?:\/\/[^?#\s]+\.torrent(?:[?#]\S*)?)$/i.test(text)) return delegate.value.open(text)
+  await parseLocal(text)
+}
+
+async function parseLocal(text:string) {
   submitting.value = true
   try {
     await api.post('/api/parse', { text })
-    inputText.value = ''
+    if(inputText.value.trim()===text) inputText.value = ''
     store.tab = 'home'
   } catch (e) {
     showToast((e as Error).message)
@@ -317,8 +324,8 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
               <h1 class="serif">{{ store.greeting }}</h1>
             </div>
 
-            <div class="composer-wrap desktop-composer">
-              <div class="composer-box">
+            <div class="composer-wrap">
+              <div class="composer-box desktop-composer">
                 <textarea
                   v-model="inputText"
                   class="composer-input"
@@ -356,7 +363,8 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
                 </div>
               </div>
               <div class="composer-sub">
-                <span>支持抖音 / B站 / YouTube / X / 百度·夸克·123·Mega·PikPak / BT 磁力 / Telegram</span>
+                <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
+                <span class="desktop-composer">支持抖音 / B站 / YouTube / X / 百度·夸克·123·Mega·PikPak / BT 磁力 / Telegram</span>
                 <button class="btn small" @click="store.settingsOpen = true; store.settingsTab = 'download'">下载设置</button>
               </div>
             </div>
@@ -370,6 +378,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
                 <span class="tag">{{ store.cards.length }}</span>
               </div>
               <div class="row">
+                <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
                 <button class="btn primary small" @click="downloadAllCards">全部下载</button>
                 <button class="btn small" @click="clearAllCards">清空</button>
               </div>

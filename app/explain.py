@@ -5,7 +5,7 @@
 跟登录有关的，先去问一下网站现在的登录还有没有效（login_check.py），再决定怎么说、给哪个按钮。"""
 import re
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import help_guide, login_check
 from .login_check import BAD, NONE, OK, SAVED, match
@@ -59,7 +59,7 @@ CLOSED = {'iqiyi.com': '爱奇艺', 'iq.com': '爱奇艺', 'v.qq.com': '腾讯�
 _PAGES = [
     ('x.com', r'(?:home|explore|notifications|messages|search|settings|i/bookmarks|i/flow)\b.*|', r'(?!i/)\w{1,15}(?:/(?:media|likes|with_replies|highlights))?', '推文'),
     ('instagram.com', r'(?:explore|direct|accounts)\b.*|', r'[\w.]+(?:/(?:reels|tagged))?', '帖子'),
-    ('douyin.com', r'(?:jingxuan|follow|friend|discover|recommend|hot|channel)\b.*|', r'user/[^/]+', '视频'),
+    ('douyin.com', r'(?:jingxuan|follow|friend|discover|recommend|hot|channel)\b.*|', None, '视频'),
     ('kuaishou.com', r'(?:new-reco|brilliant|follow|search)\b.*|', r'(?:profile|u|user)/[^/]+', '视频'),
     ('xiaohongshu.com', r'explore|login|search_result.*|', r'user/profile/[^/]+', '笔记'),
     ('bilibili.com', r'index\.html|', None, '视频'),
@@ -96,6 +96,8 @@ def page_kind(url):
 def wrong_page(url):
     """复制的是首页、个人主页，不是某个视频：说清楚要复制哪种链接。不是这种情况返回 None"""
     kind, (host, path, query) = page_kind(url), _split(url)
+    if kind and host in login_check.QISHUI:
+        return Why('这是汽水音乐的首页，不是某一首歌', '打开想下载的那首歌，点「分享」→「复制链接」，再粘贴到这里。', dead=True)
     key = login_check.key_of(url)
     name = login_check.name_of(key)
     sep = '' if re.match(r'[一-鿿]', name) else ' '
@@ -110,6 +112,38 @@ def wrong_page(url):
     if host and not path and not query:
         return Why('这是网站的首页，没有找到视频', '打开能直接播放视频的那一页，复制它的网址再粘贴到这里。')
     return None
+
+
+# 各家 App「分享 → 复制链接」给的短链：自己没有内容，要跳转一次才知道是哪个作品
+_SHARE_RE = re.compile(r'''(?xi)https?://(?:
+    (?:www\.)?(?:b23\.tv|bili2233\.cn)|v\.douyin\.com|qishui\.douyin\.com/s|v\.kuaishou(?:app)?\.com|(?:www\.)?kuaishou\.com/f|
+    (?:www\.)?xhslink\.(?:com|cn)|v[mt]\.tiktok\.com|(?:(?:www|lite)\.)?tiktok\.com/t|m\.tiktok\.com/v|
+    (?:www\.)?instagram\.com/share|(?:\w+\.)?reddit\.com/(?:(?:r|u|user)/[^/?\#]+/s|video)
+    )/[^/?\#]''')
+_NO_MOVE = ('b23.tv', 'bili2233.cn', 'qishui.douyin.com')
+_LOGIN_PAGE_RE = re.compile(r'(?:^|/)(?:website-)?login\b|^accounts/', re.I)
+DEAD_SHARE = '这条分享链接打不开：可能已经失效，也可能没复制完整。请在原来的 App 里重新复制一次'
+NOT_GIVEN = 'B站没有给出这个作品'
+
+
+def login_page(url):
+    """要登录、要验证、账号被停用的那一页（小红书的验证页是 website-login/captcha，Instagram 的是 accounts/suspended）"""
+    return bool(_LOGIN_PAGE_RE.search(_split(url)[1]))
+
+
+def dead_share(url, to):
+    """分享短链 url 转到了 to，那里没有作品。失效的、没复制完整的，网站不报错：转到自己的首页，或者原地回一小段「没有」（B站、汽水），
+    Reddit 转到版块的首页。当成「不支持」的话会去首页上找视频，把随便一个推荐的当成结果。
+    别的网站原地不动的不算：可能是要登录、要验证（Instagram）"""
+    if not _SHARE_RE.match(url):
+        return False
+    (host, path, _), (to_host, to_path, _) = _split(url), _split(to)
+    if login_page(to):
+        return False
+    if page_kind(to) == 'home' or not to_path or any(match(host, d) and match(to_host, d) for d in _NO_MOVE):
+        return True
+    path, to_path = (re.sub(r'^u/', 'user/', p) for p in (path, to_path))               # reddit.com 会补上 www，/u/ 会换成 /user/
+    return login_check.main_domain(to_host) == login_check.main_domain(host) and to_path != path and path.startswith(to_path + '/')
 
 
 def closed_site(url):
@@ -179,29 +213,19 @@ def _maybe(state):
     return ('如果这个网站要登录才能看视频，先点「登录这个网站」。', MAYBE) if state.state == NONE else ('', '')
 
 
-# 报错里有这些字：(标题, 怎么办)。{node}：要代理的网站才有的后半句
-_RULES = [
-    (r'IP address is blocked|blocked from accessing', '网站不让当前的网络看这个视频', '多半是代理 / VPN 节点的地区不对：换一个节点再点「重试」（TikTok 用美国、日本、新加坡的，香港的不行）。'),
-    (r'HTTP Error 404', '没有找到这个页面（404）', '链接可能复制得不完整，或者视频已经删了。在浏览器里打开这个链接看看；能看到视频的话，点「分享」重新复制一次。'),
-    (r'HTTP Error 410', '这个视频已经删除（410）', ''),
-    (r'HTTP Error 429|Too Many Requests', '请求太频繁，网站暂时不让访问（429）', '等几分钟再点「重试」{node}。'),
-    (r'HTTP Error 412', '解析得太频繁，被网站拦下了（412）', '等几分钟再点「重试」{node}。'),
-    (r'HTTP Error 403|Forbidden', '网站不让访问（403）', '过一会儿再点「重试」{node}。'),
-    (r'HTTP Error 5\d\d', '网站的服务器出错了', '不是软件的问题：过一会儿再点「重试」。在浏览器里也打不开的话，就是网站那边坏了。'),
-    (r'HTTP Error 4\d\d', '网站不让访问', '链接可能复制得不完整：在浏览器里打开看看，能看到视频的话，点「分享」重新复制一次{node}。'),
-    (r'geo.?restrict|not available in your (?:country|region)|in your country', '这个地区看不了', '视频限制了地区：把代理 / VPN 换成能看这个视频的国家，再点「重试」。'),
-    (r'unavailable|has been (?:removed|deleted)|was deleted|not available|no longer (?:available|exist)|does not exist|doesn.t exist|已删除|不存在',
-     '这个视频看不了', '可能已经删除、设成了私密，或者当前的地区不能看。在浏览器里打开这个链接看看{node2}。'),
-    (r'\b\w*(?:Type|Key|Index|Attribute|Value|Assertion)Error\b|object is not|object has no attribute|list index out of range', '没有解析出来',
-     '网站给的内容和平时不一样：链接可能不对、视频可能已经删了，也可能是网站改版了。在浏览器里打开这个链接看看。'),
-]
+def outdated(why, raw):
+    """报错像是解析内核过期了：值得马上查一次新内核。已经知道和内核无关的不查"""
+    from . import core
+    return core.looks_outdated(raw) and not why.dead and not (why.head == NOT_GIVEN and 'KeyError' in raw)
 
 
 def explain(url, msg, raw, settings, saved=False, log=None, check=login_check.check, looked=False):
     """解析失败：core.friendly_error 给的 (提示, 原始报错) → Why。会联网问一下登录还有没有效，别在界面线程里叫。
     saved(主域名)：保存过这个网站的登录信息没有；looked：已经从网页里找过视频了，没有找到"""
     from . import core
+    from .core.errors import matching
     raw = raw or ''
+    host, path, _ = _split(url)
     key = login_check.key_of(url)
     name = login_check.name_of(key)
     foreign = bool(core._PROXY_HOST_RE.search(_split(url)[0]))
@@ -212,11 +236,25 @@ def explain(url, msg, raw, settings, saved=False, log=None, check=login_check.ch
             known['x'] = check(key, settings, saved=bool(saved and saved(key)), log=log) if key else None
         return known['x']
 
+    if msg.startswith('抖音主页'):
+        if '登录' in msg:
+            return Why(msg, '请在软件里登录抖音，再粘贴一次主页链接。', LOGIN, 'douyin.com')
+        return Why(msg)
     if core.YUANBAO_PAGE in raw:
         old = '过期' in msg
         return Why('腾讯元宝的登录过期了' if old else '解析视频号，要先登录一次腾讯元宝',
                    '微信不在网页上放视频号的视频，要借腾讯元宝的网页来解析。点「登录元宝」，用微信、QQ 或手机号登录一次，以后就能直接解析。',
                    AGAIN if old else LOGIN, 'tencent.com')
+    to = re.search(r'Unsupported URL: (\S+)', raw)
+    if DEAD_SHARE in raw or to and dead_share(url, to[1]):
+        return replace(plain(DEAD_SHARE), dead=True)
+    if '的个人主页，不是某一个视频' in raw:             # 分享短链转到了个人主页：和直接粘贴主页一样，不给「重试」
+        return replace(plain(msg), dead=True)
+    if to and _SHARE_RE.match(url) and login_page(to[1]):              # 分享链接转到了登录页
+        return _login(url, state())
+    if key == 'bilibili.com' and re.search(r"KeyError\('(?:result|data)'\)|\[BiliBiliBangumi(?:Season|Media)\] \S+ Unable to extract", raw):
+        # 接口说「啥都木有」，或者网页上写着「出错啦」：内核没有认出来，当成网站改版了
+        return Why(NOT_GIVEN, '可能已经下架，也可能链接没复制完整。在 B站里还能打开的话，过几分钟再点「重试」。')
     if msg in (core.NEED_PROXY, core.NETWORK_FAIL):
         if foreign:
             return Why(f'连不上 {name}', '这个网站在国内要开 VPN 才能打开。确认 VPN 开着、换个节点，再点「重试」。' if PHONE else
@@ -242,21 +280,24 @@ def explain(url, msg, raw, settings, saved=False, log=None, check=login_check.ch
         return Why(msg, act=SNIFF)
     if msg == core.X_SENSITIVE:
         return _login(url, state(), hidden='No video could be found' in raw)
-    if core.needs_login(raw):
+    if core.needs_login(raw) and key:
         return _login(url, state())
     if msg in (core.OUTDATED_TEXT, core.FORMAT_GONE):
         return Why(core.OUTDATED_TEXT)
     ours = re.search(r'[一-鿿]', msg) and msg not in core.HINTS         # 自己的提取器说的话，已经很具体了
-    rule = None if ours else next((r for r in _RULES if re.search(r[0], raw, re.I)), None)
+    rule = None if ours else next((r for r in matching(raw) if r.head), None)
     if rule:
-        pattern, head, body = rule
-        body = body.replace('{node}', '，或者换一个代理 / VPN 节点' if foreign else '').replace(
+        if rule.key == 'missing' and match(host, 'tiktok.com') and re.fullmatch(r'(?:@[^/]+/)?photo/\d+', path):
+            return Why('没能读取这条 TikTok 图集', '请在 TikTok 里确认图集能打开，再点「重试」。')
+        head, body = rule.head, rule.body
+        off = f'；开着{" VPN " if PHONE else "代理"}的话，先关掉再试' if key == 'bilibili.com' else ''
+        body = body.replace('{node}', '，或者换一个代理 / VPN 节点' if foreign else off).replace(
             '{node2}', '；提示地区限制的话，换一个代理 / VPN 节点' if foreign else '')
         if raw.startswith('[generic]') and re.search(r'HTTP Error (?:403|503)', raw):
             if not looked:                      # 不认识的网站，只是不让软件直接读：像浏览器那样打开，常常就能找到
                 return Why(head, body, SNIFF)
             body += '也可以用电脑版试试。' if PHONE else ''
-        more, act = _maybe(state()) if re.search(r'403|4\\d\\d|unavailable|Type', pattern) else ('', '')
+        more, act = _maybe(state()) if 'maybe' in rule.tags else ('', '')
         return Why(head, body + more, act, key if act else '')
     if not re.search(r'[一-鿿]', msg):            # 没有现成的中文说法：至少说清楚这是原话
         more, act = _maybe(state())

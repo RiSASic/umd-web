@@ -5,14 +5,16 @@ Cookie 和续期令牌都加密保存（bilibili.bin / bilibili_meta.bin，见 s
 第一次读取时自动加密并删除。
 B站网页登录的 SESSDATA 有效期较短，网页版靠 refresh_token 定期换新；这里按同样的流程自动续期。
 """
+import logging
 import http.cookiejar
 import json
 import os
 import re
 import threading
 import time
+import urllib.parse
 
-from . import secure_store
+from . import APP_VERSION, secure_store
 from .config import DATA as DATA_DIR, ROOT
 
 COOKIE_PATH = os.path.join(DATA_DIR, 'bilibili.bin')
@@ -24,6 +26,41 @@ _OLD_META = os.path.join(DATA_DIR, 'bilibili_meta.json')
 _UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
        '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36')
 _HEADERS = {'User-Agent': _UA, 'Referer': 'https://www.bilibili.com/'}
+
+# 开着代理、出口在国外时，B站 常常把「自称浏览器、连接方式又不像」的一律拦下（HTTP 412），头一次问也拦；报自己的名字就给看。
+# 国内直连没有这回事，平时照旧。刚才还给、问多了才拦的，是真的太频繁：不换名字，照样停下来
+OWN_NAME = f'LinkDownloader/{APP_VERSION}'
+_own_name = threading.Event()
+_settled = {}       # 哪一类网页、接口，什么时候有过准话（给看了，或者报了名字也不给）：十分钟里不再换名字问
+
+
+def is_bilibili(host):
+    return bool(re.search(r'(?:^|\.)(?:bilibili\.com|b23\.tv|bili2233\.cn)$', host or '', re.I))
+
+
+def use_own_name(url, headers):
+    """这个网络上已经知道要向 B站 报自己的名字：一开始就报，不用先被拦一次"""
+    if _own_name.is_set() and is_bilibili(urllib.parse.urlsplit(url).hostname):
+        headers['User-Agent'] = OWN_NAME
+
+
+def ask_again(url, status, headers):
+    """url 回了 status。是 B站 当成假浏览器拦下来的，就把 headers 里的名字换成自己的，返回 True：再问一次"""
+    u = urllib.parse.urlsplit(url)
+    if not is_bilibili(u.hostname):
+        return False
+    kind = u.hostname, u.path if u.hostname.startswith('api.') else u.path.split('/')[:2][-1]
+    own, now = headers.get('User-Agent') == OWN_NAME, time.monotonic()
+    if own and status != 412:
+        _own_name.set()
+    # UP 主的投稿列表，没登录时报什么名字都不给，不多问
+    again = (status == 412 and not own and now - _settled.get(kind, -600) >= 600
+             and not (u.path.endswith('/arc/search') and 'SESSDATA' not in (headers.get('Cookie') or '')))
+    if again:
+        headers['User-Agent'] = OWN_NAME
+    elif own or status != 412:
+        _settled[kind] = now
+    return again
 
 # B站网页端刷新 Cookie 用的公钥（生成 correspondPath）
 _REFRESH_PUBKEY = '''-----BEGIN PUBLIC KEY-----
@@ -129,8 +166,21 @@ def _save_session_cookies(session):
 
 def _session_with_cookies():
     import requests
-    s = requests.Session()
+
+    class Session(requests.Session):            # 抖音评论的图片也用它下载：名字按每次问的是谁来定
+        def send(self, request, **kw):
+            use_own_name(request.url, request.headers)
+            return super().send(request, **kw)
+
+    def named(r, **kw):
+        if ask_again(r.url, r.status_code, r.request.headers):
+            r.close()
+            r = r.connection.send(r.request, **kw)
+            ask_again(r.url, r.status_code, r.request.headers)
+        return r
+    s = Session()
     s.headers.update(_HEADERS)
+    s.hooks['response'].append(named)
     for c in load_cookies():
         s.cookies.set_cookie(c)
     return s
@@ -190,8 +240,8 @@ def refresh(force=False, timeout=12):
         try:   # 让旧的 refresh_token 失效（网页端同样会做这一步）
             s.post('https://passport.bilibili.com/x/passport-login/web/confirm/refresh',
                    data={'csrf': new_csrf, 'refresh_token': token}, timeout=timeout)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as fallback:  # noqa: BLE001
+            logging.getLogger(__name__).info('确认刷新登录失败：%s', type(fallback).__name__)
         meta.update(refresh_token=new_token, last_refresh=time.time())
         _save_meta(meta)
         return 'ok'
@@ -211,8 +261,8 @@ def ensure_fresh():
         try:     # 已经过期时再强制试一次续期
             if refresh(force=True) == 'ok':
                 info = account_info()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as fallback:  # noqa: BLE001
+            logging.getLogger(__name__).info('读取登录信息失败：%s', type(fallback).__name__)
     if info is None:
         return {'expired': True}
     info['refresh'] = result
@@ -248,8 +298,8 @@ class QrLogin:
             for name, key in (('buvid3', 'b_3'), ('buvid4', 'b_4')):
                 if spi.get(key):
                     self.session.cookies.set(name, spi[key], domain='.bilibili.com')
-        except Exception:  # noqa: BLE001 - 拿不到指纹也能扫码，只是有效期可能较短
-            pass
+        except Exception as fallback:  # noqa: BLE001 - 拿不到指纹也能扫码，只是有效期可能较短
+            logging.getLogger(__name__).info('扫码前获取设备信息失败：%s', type(fallback).__name__)
         r = self.session.get('https://passport.bilibili.com/x/passport-login/web/qrcode/generate',
                              params={'source': 'main-fe-header'}, headers=self.headers, timeout=10).json()
         data = r.get('data') or {}
@@ -344,8 +394,8 @@ def logout():
         try:
             _session_with_cookies().post('https://passport.bilibili.com/login/exit/v2',
                                          data={'biliCSRF': csrf}, timeout=8)
-        except Exception:  # noqa: BLE001 - 注销失败也要删本地信息
-            pass
+        except Exception as fallback:  # noqa: BLE001 - 注销失败也要删本地信息
+            logging.getLogger(__name__).info('远端注销失败，仍会清除本地信息：%s', type(fallback).__name__)
     with _lock:
         for path in (COOKIE_PATH, META_PATH, _OLD_META, *_OLD_PATHS):
             secure_store.remove(path)

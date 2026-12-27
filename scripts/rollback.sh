@@ -12,6 +12,10 @@ if [ -f "$PROJ_DIR/.env" ]; then
 fi
 
 COMPOSE_FILE="${UMD_COMPOSE_FILE:-$PROJ_DIR/compose.yaml}"
+compose_args=(-f "$COMPOSE_FILE")
+if [[ "${UMD_HOST_NETWORK:-0}" == 1 ]]; then
+    compose_args+=(-f "$PROJ_DIR/compose.hostnet.yaml")
+fi
 PORT="${UMD_PORT:-8090}"
 TARGET_IMAGE="${1:-umd-web:rollback}"
 BACKUP_ARCHIVE="${2:-}"
@@ -24,11 +28,11 @@ fi
 
 if [ -n "$BACKUP_ARCHIVE" ]; then
     echo "[umd-web] Restoring backup archive before rollback: $BACKUP_ARCHIVE"
-    "$PROJ_DIR/scripts/restore.sh" "$BACKUP_ARCHIVE" --force
+    UMD_RESTORE_NO_START=1 "$PROJ_DIR/scripts/restore.sh" "$BACKUP_ARCHIVE" --force
 fi
 
 echo "[umd-web] Starting umd-web with rollback image: $TARGET_IMAGE"
-UMD_IMAGE="$TARGET_IMAGE" docker compose -f "$COMPOSE_FILE" up -d --no-build umd-web
+UMD_IMAGE="$TARGET_IMAGE" docker compose "${compose_args[@]}" up -d --no-build --no-deps --pull never umd-web
 
 for _ in $(seq 1 15); do
     if curl -fs "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then

@@ -19,3 +19,5 @@ telethon==1.46.0
 beautifulsoup4>=4.12,<5.0
 PySocks==1.7.1
 psutil>=6,<8
+mutagen==1.48.1
+playwright>=1.52,<2

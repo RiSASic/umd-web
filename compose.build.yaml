@@ -5,6 +5,8 @@
 
 services:
   umd-web:
+    init: true
+    shm_size: 512m
     build:
       context: .
       dockerfile: Dockerfile

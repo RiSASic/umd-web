@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IntegrationPanel from "./integrations/Panel.vue"
 import TrafficPanel from "./TrafficPanel.vue"
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtBytes, fmtTime } from '../api'
@@ -719,6 +720,7 @@ onUnmounted(clearTimers)
         <button class="nav-item" :class="{ active: store.settingsTab === 'download' }" @click="store.settingsTab = 'download'">下载与网络</button>
         <button class="nav-item" :class="{ active: store.settingsTab === 'network' }" @click="store.settingsTab = 'network'">分流与诊断</button>
         <button class="nav-item" @click="store.settingsOpen = false; store.tab = 'logs'">运行日志</button>
+        <button class="nav-item" :class="{ active: store.settingsTab === 'integrations' }" @click="store.settingsTab = 'integrations'">开放联动</button>
         <button class="nav-item" :class="{ active: store.settingsTab === 'backup' }" @click="store.settingsTab = 'backup'">备份与恢复</button>
         <button class="nav-item" :class="{ active: store.settingsTab === 'security' }" @click="store.settingsTab = 'security'">账号安全</button>
       </div>
@@ -731,6 +733,7 @@ onUnmounted(clearTimers)
                 ...platforms, accounts: '账号与授权', general: '外观与通用',
                 download: '下载与网络',
                 network: '按平台代理、多网卡分流与诊断',
+                integrations: '开放联动',
                 backup: 'SQLite 在线备份与恢复',
                 security: 'Web 账号安全',
               }[store.settingsTab]
@@ -740,7 +743,8 @@ onUnmounted(clearTimers)
         </div>
 
         <button v-if="store.settingsTab in platforms" class="btn small" style="margin-bottom:16px" @click="store.settingsTab = 'accounts'">‹ 账号与授权</button>
-        <div v-if="store.settingsTab === 'accounts'">
+        <IntegrationPanel v-if="store.settingsTab === 'integrations'" />
+        <div v-else-if="store.settingsTab === 'accounts'">
           <p class="hint">选择平台，登录或检查已有授权。下载文件保存在 {{ store.settings.download_dir }}。</p>
           <button v-for="(label,key) in platforms" :key="key" class="nav-item account-link" @click="store.settingsTab = key">
             <b>{{ label }}</b><span class="hint">{{ key === 'pan' ? '百度、夸克、123、PikPak 等' : '登录与管理' }} ›</span>

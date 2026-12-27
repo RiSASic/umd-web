@@ -20,7 +20,7 @@ export const store = reactive({
   settingsOpen: false,
   pendingX: '',
   tgBrowse: false,
-  settingsTab: 'accounts' as 'accounts' | 'other' | 'x' | 'youtube' | 'general' | 'download' | 'network' | 'pan' | 'telegram' | 'bilibili' | 'backup' | 'security',
+  settingsTab: 'accounts' as 'accounts' | 'other' | 'x' | 'youtube' | 'general' | 'download' | 'network' | 'pan' | 'telegram' | 'bilibili' | 'backup' | 'security' | 'integrations',
   searchOpen: false,
   mobileSheetOpen: false,
 

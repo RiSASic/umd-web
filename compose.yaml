@@ -6,6 +6,7 @@ services:
     container_name: umd-web
     restart: unless-stopped
     init: true
+    shm_size: 512m
     security_opt:
       - no-new-privileges:true
     ports:

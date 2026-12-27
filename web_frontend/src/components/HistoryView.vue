@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import ArchiveBadge from './integrations/ArchiveBadge.vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtBytes, fmtDur, fmtTime, type HistoryItem } from '../api'
 import { showToast, store, updateSetting } from '../store'
 
@@ -15,6 +16,20 @@ const thumbFailed = ref<Record<number, boolean>>({})
 
 const selected = ref<number[]>([])
 const destination = ref<number|null>(null)
+const jobs = ref<any[]>([])
+async function archives() {
+  if(subTab.value!=='downloads'||!items.value.length) return
+  jobs.value=await api.post('/api/integrations/history',{ids:items.value.map(i=>i.id)})
+}
+watch(items,archives)
+const ticker=window.setInterval(archives,6000)
+onUnmounted(()=>clearInterval(ticker))
+async function retryArchives(){
+  const ids=jobs.value.filter(j=>selected.value.includes(j.history_id)&&j.status==='ARCHIVE_FAILED').map(j=>j.id)
+  if(!ids.length)return showToast('未选中失败归档')
+  await api.post('/api/integrations/retry',{ids})
+  await archives()
+}
 let revision = 0
 async function batch(action: 'move'|'delete') {
   if (!selected.value.length || (action === 'delete' && !confirm('删除所选历史记录？磁盘文件将保留。'))) return
@@ -133,6 +148,7 @@ onMounted(load)
         <option v-for="s in store.sections" :key="s.id" :value="s.id">{{ s.name }}</option>
       </select>
       <button class="btn small" :disabled="!selected.length" @click="batch('move')">批量移动</button>
+      <button v-if="subTab==='downloads'" class="btn small" :disabled="!selected.length" @click="retryArchives">仅重试归档</button>
       <button class="btn small danger" :disabled="!selected.length" @click="batch('delete')">批量删记录</button>
     </div>
     <div v-if="loading" class="empty-box">加载中…</div>
@@ -162,6 +178,7 @@ onMounted(load)
           <div style="font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
             {{ it.title || it.url }}
           </div>
+            <ArchiveBadge v-if="subTab==='downloads'" :hid="it.id" :jobs="jobs.filter(j=>j.history_id===it.id)" @refresh="archives" />
           <div class="row hint" style="margin-top: 5px; font-size: 12px">
             <span class="tag">{{ it.platform }}</span>
             <span v-if="it.size">{{ fmtBytes(it.size) }}</span>
@@ -178,6 +195,7 @@ onMounted(load)
           <input type="checkbox" v-model="selected" :value="it.id" :aria-label="'选择 '+it.title" />
           <div style="flex: 1; min-width: 0">
             <div style="font-weight: 600; word-break: break-word">{{ it.title || it.url }}</div>
+            <ArchiveBadge v-if="subTab==='downloads'" :hid="it.id" :jobs="jobs.filter(j=>j.history_id===it.id)" @refresh="archives" />
             <div class="row hint" style="margin-top: 5px">
               <span class="tag">{{ it.platform }}</span>
               <span v-if="it.uploader">{{ it.uploader }}</span>

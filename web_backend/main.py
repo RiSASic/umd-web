@@ -22,6 +22,7 @@ from app import bilibili, core, greetings, history, secure_store
 from app.config import DATA, ROOT
 
 from . import site_accounts, auth, backup, media_meta, outbound, storage, tg_public
+from .integrations.api import install as install_integrations
 from .traffic import Policy
 from .service import get_service, qr_png_data_uri, qr_svg_data_uri, serialize_task
 from .version import UMD_WEB_VERSION, UPSTREAM_VERSION
@@ -61,6 +62,9 @@ app = FastAPI(
     openapi_url="/api/openapi.json",
     lifespan=lifespan,
 )
+
+
+install_integrations(app)
 
 
 @app.middleware("http")

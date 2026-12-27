@@ -259,7 +259,9 @@ class WebAppService:
             fallback = storage.resolve_authorized_dir(DEFAULT_DOWNLOAD_DIR, create=True)
             self.settings.download_dir = str(fallback)
             self.settings.save()
+        from .integrations.service import Hub
         self.history = history.History()
+        self.integrations = Hub(self, history.DB_PATH)
         self.parser = core.Parser(self.get_settings, self.log, workers=4)
         self.dl = core.DownloadManager(self.get_settings, self._on_task_update, self.log)
         self.pan = PanClient(self._on_pan_event, self.log)
@@ -293,12 +295,14 @@ class WebAppService:
         self.log("info", f"UMD Web (link-downloader v{APP_VERSION}) 启动中，数据目录：{DATA}")
         # 恢复上次未完成的视频下载任务（与上游一致：恢复为 paused 状态，用户可一键续传）
         restored = task_store.load()
+        self.integrations.restore(restored)
         for t in restored:
             t._created_at = time.time()
             self.dl.restore(t)
         if restored:
             self.log("info", f"已恢复 {len(restored)} 个未完成的视频下载任务（暂停状态，可继续下载）")
         # 启动 Go pan-engine（网盘 / BT / Telegram）
+        self.integrations.start()
         self.pan.start(self.settings.download_dir)
         threading.Thread(target=self.traffic.run,daemon=True).start()
         # 启动官方 Telegram Desktop 共享目录自动同步扫描器
@@ -318,10 +322,12 @@ class WebAppService:
         self.tg_desktop_sync.stop()
         try:
             n = task_store.save(self.dl.tasks)
+            self.integrations.snapshot(self.dl.tasks)
             self.log("info", f"已持久化 {n} 个未完成视频任务")
         except Exception as e:
             self.log("warning", f"保存任务快照失败：{e}")
         self.pan.stop()
+        self.integrations.close()
 
     def _insert_media_history(
         self,
@@ -334,6 +340,7 @@ class WebAppService:
         quality: str,
         filepath: str,
         size: int,
+        integration_id: str = "",
     ) -> bool:
         """将 Telegram Hub / 官方 Desktop 下载完成的文件去重登记到 UMD 媒体库（history.db）。"""
         with self.history._lock:
@@ -347,12 +354,13 @@ class WebAppService:
                 "SELECT id FROM sections WHERE builtin=1 AND platform='telegram' LIMIT 1"
             ).fetchone()
             sec_id = sec[0] if sec else None
-            self.history.conn.execute(
+            cur = self.history.conn.execute(
                 "INSERT INTO downloads (vkey, title, platform, uploader, url, quality, filepath, size, ts, section_id, kind, count) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (vkey, title, platform, uploader, url, quality, filepath, int(size or 0), time.time(), sec_id, history.VIDEO, 1),
             )
             self.history.conn.commit()
+        self.integrations.events.put(dict(tid=integration_id or f"h-{cur.lastrowid}", hid=cur.lastrowid))
         self.bus.publish("history_update", {"reason": "tg_hub_done", "filepath": filepath})
         return True
 
@@ -360,6 +368,7 @@ class WebAppService:
         src = task.get("source") or "telethon"
         quality = "Telegram 公开频道" if src == "public" else "Telegram MTProto"
         self._insert_media_history(
+            integration_id="tg-" + str(task["id"]),
             vkey=f"tghub:{task.get('dedup_key') or task['id']}",
             title=task.get("title") or task.get("filename") or "Telegram 媒体",
             platform="Telegram",
@@ -445,6 +454,7 @@ class WebAppService:
 
     def _on_pan_event(self, ev_type: str, data: Any) -> None:
         self.bus.publish(ev_type, data)
+        self.integrations.external(ev_type, data)
 
     def _on_task_update(self, task: core.DownloadTask) -> None:
         if not hasattr(task, "_created_at"):
@@ -453,7 +463,8 @@ class WebAppService:
         if task.status in (core.DONE, core.EXISTS) and task.id not in self._task_recorded:
             self._task_recorded.add(task.id)
             try:
-                self.history.add(task)
+                hid = self.history.add(task)
+                self.integrations.video(task, hid)
                 self.bus.publish("history_update", {"reason": "download_done", "task_id": task.id})
             except Exception as e:
                 self.log("warning", f"写入下载历史失败：{e}")
@@ -466,6 +477,8 @@ class WebAppService:
         # 节流推送运行中进度（0.35s），状态跃迁立即推送
         now = time.time()
         prev_status = getattr(task, "_last_pushed_status", None)
+        if task.status == core.FAILED and task.status != prev_status:
+            self.integrations.video(task)
         if task.status != prev_status or now - self._last_task_emit.get(task.id, 0.0) >= 0.35:
             task._last_pushed_status = task.status
             self._last_task_emit[task.id] = now
@@ -771,6 +784,7 @@ class WebAppService:
         pick: list[int] | None = None,
         section: list[float] | None = None,
         out_dir: str | None = None,
+        integration: dict | None = None,
     ) -> dict[str, Any]:
         with self._parse_lock:
             card = self.parse_cards.get(card_id)
@@ -806,6 +820,7 @@ class WebAppService:
         if section and len(section) == 2:
             task.section = (float(section[0]), float(section[1]))
         task._created_at = time.time()
+        task._integration = integration or {}
         self.dl.add(task)
         return serialize_task(task)
 

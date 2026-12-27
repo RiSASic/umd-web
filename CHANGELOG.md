@@ -7,6 +7,8 @@ UMD-Web uses its own semantic version (`v0.x.y`) while explicitly tracking the u
 
 Based on link-downloader v2.9.7 (`19d30db`).
 
+- Stage 2 adds queued FFmpeg merge and trim, quality diagnostics, NFO, CBZ, transcript export and verified archive bundles. 新增合并、裁剪、画质诊断、媒体附件、图集打包和字幕导出。
+- Added a provider-neutral worker contract, qBittorrent / Aria2 delegation and three lifecycle events. 新增外部处理器、下载委托及事件。Schema 13 adds tables without rewriting Stage 1 rows. Rolling back to Stage 1 requires a compatible snapshot.
 - Added [scoped REST access, OpenAPI, telemetry and HTTP actions](docs/INTEGRATIONS.md). Keys are shown once. Action secrets and storage credentials use the existing AES-256-GCM key.
 - Added OpenList, WebDAV and local archive jobs with routing, rate limits, remote verification, archive-only retries and library links. Web schema 12 extends schema 11 without rewriting existing records.
 - Enabled init and 512 MiB shared memory for Chromium in Compose. No version change or third-party service configuration is required.

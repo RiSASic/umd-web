@@ -13,10 +13,12 @@ A self-hosted Docker Web media & cloud-drive downloader for Linux servers and NA
 
 ## Features
 
+- **Media tools** let you reorder clips and join matching streams without re-encoding. Confirm normalization for mixed formats or trim a single clip by keyframe or exact timestamp. Format cards show resolution, codec, bitrate, stream layout and account diagnostics when available.
+- **Post-processing** supports NFO, posters, subtitles, CBZ, Markdown and text, shared-volume workers, and verified companion uploads. The home screen can delegate magnets or torrent files to qBittorrent and Aria2. Deleting source clips is opt-in.
 - **Integrations** under Settings provide scoped API keys, JSON telemetry, OpenList / WebDAV / local archives and event-driven HTTP actions. Library cards expose remote links and archive-only retries. No destinations are enabled by default. See the [API, Homepage widget and examples](docs/INTEGRATIONS.md). The container uses init, 512 MiB of shared memory and UID 1000.
 - **v0.2.0** downloads Qishui singles and embeds title, artist, album and lyrics when available. Previews are labeled. Set a default resolution under download settings. Select multiple library rows to move them between sections or remove records while keeping files.
 - **UC and Xunlei** support QR or website Cookie login in the cloud accounts panel. Xunlei runs a temporary Chromium session and may require verification. Login state is encrypted using AES-256-GCM. Paste a share link, browse subfolders and review temporary transfer and quota prompts before downloading. Sign in over HTTPS or a trusted network.
-- **Telegram** supports private chats and batch attachment selection. The Go engine requires its own Telegram login. Keep the data volume and master key when upgrading. The first start migrates history to schema 12. Run `./scripts/backup.sh` first. Media is excluded by default. For host networking, set `UMD_HOST_NETWORK=1` in `.env` so upgrade and rollback scripts keep that mode.
+- **Telegram** supports private chats and batch attachment selection. The Go engine requires its own Telegram login. Keep the data volume and master key when upgrading. The first start migrates history to schema 13. Run `./scripts/backup.sh` first. Media is excluded by default. For host networking, set `UMD_HOST_NETWORK=1` in `.env` so upgrade and rollback scripts keep that mode.
 - **Video / Gallery / Live Stream Downloader**: Built on the upstream Python core (`yt-dlp` + FFmpeg + Deno) supporting Bilibili (QR login, playlists, danmaku), YouTube, Douyin, X/Twitter, and hundreds of sites.
 - **Cloud Drive & BitTorrent Engine**: Bundles the upstream Go `pan-engine` for Baidu Netdisk, Quark, 123Pan, Mega, PikPak, plus BitTorrent / Magnet links.
 - **Flexible Telegram Support**:
@@ -121,8 +123,8 @@ Using **Antigravity, Claude Code, Codex CLI, Cursor, or Windsurf**? Copy the rea
 # Safe upgrade (auto-backups & tags previous image as umd-web:rollback)
 ./scripts/upgrade.sh
 
-# One-command rollback (optionally pass a backup archive as the 2nd argument)
-./scripts/rollback.sh
+# Stage 1 requires its schema 12 backup. Restoring replaces subsequent DB changes.
+./scripts/rollback.sh umd-web:rollback /path/to/pre-upgrade.tar.gz
 ```
 
 ---

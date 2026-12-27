@@ -15,10 +15,12 @@
 
 简单说，就是把「找工具下视频 + 找客户端下网盘 + 下 Telegram 频道文件 + 管限速和目录」合成了一个自托管网页应用：
 
+- **媒体工具箱** 在媒体库勾选多段视频，拖拽排序后无损合并。规格不一致时可确认重编码。单片支持关键帧或精准裁剪。解析卡片展示编码、分辨率、码率、流类型与账号提示。
+- **后处理与委托** 在开放联动配置 NFO、封面、字幕、CBZ、Markdown / TXT、外部 Worker 和带附件的归档。首页可将磁力或种子交给 qBittorrent / Aria2。默认关闭删源，外部节点须自行配置。
 - **开放联动** 在「设置 → 开放联动」签发限权 API Key、查看遥测、配置 OpenList / WebDAV / 本地归档和事件 HTTP 请求。媒体库支持查看远端路径和仅重试归档。默认不向第三方发送请求。参见 [接口、Homepage 卡片与接入示例](docs/INTEGRATIONS.md)。容器使用 init、512 MiB 共享内存和 UID 1000。
 - **v0.2.0** 支持汽水音乐单曲及内嵌歌名、歌手、专辑和歌词。会员试听会标明。可在「设置 → 下载与网络」选择默认清晰度，媒体库支持本页多选、批量移分区和仅删记录。
 - **UC 与迅雷** 在「设置 → 账号与授权 → 网盘」扫码或输入官网 Cookie。迅雷使用临时 Chromium 会话，官网可能要求再次验证。登录状态以 AES-256-GCM 加密保存。粘贴分享链接后可进入子目录，下载前请查看临时转存和空间提示。只在可信网络或 HTTPS 下登录。
-- **Telegram** 可筛选私聊、批量选择附件。引擎私聊需独立登录 Go 引擎账号。旧版升级保留原数据卷与主密钥，首次启动自动将历史库升级到版本 12。切换前请运行 `./scripts/backup.sh`，默认不包含媒体。主机网络部署在 `.env` 设 `UMD_HOST_NETWORK=1`，让升级和回滚脚本沿用网络模式。
+- **Telegram** 可筛选私聊、批量选择附件。引擎私聊需独立登录 Go 引擎账号。旧版升级保留原数据卷与主密钥，首次启动自动将历史库升级到版本 13。切换前请运行 `./scripts/backup.sh`，默认不包含媒体。主机网络部署在 `.env` 设 `UMD_HOST_NETWORK=1`，让升级和回滚脚本沿用网络模式。
 - **视频 / 图文 / 直播解析下载**：复用上游 Python + `yt-dlp` + FFmpeg + Deno 核心，支持 B 站（含电视端/网页端扫码登录、合集选集、弹幕）、YouTube、抖音、X/Twitter 等主流站点。
 - **网盘 + BT / 磁力引擎**：内置上游 Go `pan-engine`，支持百度网盘、夸克、123 云盘、Mega、PikPak 扫码/账号登录与直链下载，以及 BT 种子 / 磁力链接下载。
 - **Telegram 多方式支持**：
@@ -145,8 +147,7 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
   ```
 - **一键回滚**：
   ```bash
-  ./scripts/rollback.sh
-  # 如需同时回滚数据库，传入对应备份包：
+  # 回到仅支持 Schema 12 的 Stage 1 时，需同时恢复切换前的热备。恢复会覆盖备份之后的数据库变更。
   ./scripts/rollback.sh umd-web:rollback ./data/backups/umd-web-backup-YYYYMMDD-HHMMSS.tar.gz
   ```
 

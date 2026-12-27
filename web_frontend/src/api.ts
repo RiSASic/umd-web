@@ -61,6 +61,11 @@ export interface QualityOption {
   size: number
   size_text: string
   audio_only: boolean
+  width?: number
+  pixel_height?: number
+  vbr?: number
+  stream_mode?: string
+  original?: boolean | null
   codec: string
   hdr: boolean
   kind: string
@@ -78,6 +83,8 @@ export interface ParsedVideo {
   is_gallery: boolean
   gallery_summary: string
   gallery_count: number
+  bili_cookie?: boolean
+  gallery_items?: {index:number; width:number; height:number; original:boolean}[]
   has_danmaku: boolean
   has_subs: boolean
   is_live: boolean

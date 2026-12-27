@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue'
 import { api, fmtBytes, fmtDur, type ParseCard } from '../api'
 import { showToast, store } from '../store'
+import { badges, diagnosis } from './integrations/quality'
 import SparkLogo from './SparkLogo.vue'
 
 const selectedOpt = reactive<Record<string, number>>({})
@@ -251,17 +252,30 @@ function relatedTask(card: ParseCard) {
               <select
                 v-if="card.video.options.length"
                 class="select"
-                style="flex: 1; min-width: 180px"
+                style="flex: 1; min-width: 0; max-width:100%"
                 :value="getOptIndex(card)"
                 @change="selectedOpt[card.id] = Number(($event.target as HTMLSelectElement).value)"
               >
                 <option v-for="o in card.video.options" :key="o.index" :value="o.index">
-                  {{ o.label }}{{ o.size_text ? ' · ' + o.size_text : '' }}{{ o.codec ? ' · ' + o.codec : '' }}
+                  {{ [o.label, ...badges(o).filter(b => !o.label.includes(b))].join(' · ') }}
                 </option>
               </select>
               <button class="btn primary" :disabled="busyCard[card.id]" @click="downloadVideo(card)">
                 {{ busyCard[card.id] ? '提交中…' : '下载' }}
               </button>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <span class="tag info" v-for="badge in badges(card.video.options[getOptIndex(card)])" :key="badge">{{ badge }}</span>
+              <details v-if="card.video.gallery_items?.length">
+                <summary class="hint" style="cursor:pointer">图片规格 · {{ card.video.gallery_count }} 张</summary>
+                <div v-for="im in card.video.gallery_items" :key="im.index" class="hint">
+                  #{{ im.index+1 }} · {{ im.width && im.height ? im.width+'×'+im.height : '尺寸未知' }} · {{ im.original ? '原图链接' : '原图未确认' }}
+                </div>
+              </details>
+            </div>
+            <div v-if="diagnosis(card.video, accountFor(card.url))" class="hint" style="margin-top:8px">
+              {{ diagnosis(card.video, accountFor(card.url)) }}
+              <button class="btn small" @click="store.settingsTab=accountFor(card.url); store.settingsOpen=true">前往账号设置</button>
             </div>
             <div class="row" style="margin-top: 8px; gap: 6px">
               <span class="hint" style="white-space: nowrap">保存到</span>

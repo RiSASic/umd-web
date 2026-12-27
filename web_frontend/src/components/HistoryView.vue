@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Toolbox from './integrations/Toolbox.vue'
 import ArchiveBadge from './integrations/ArchiveBadge.vue'
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, fmtBytes, fmtDur, fmtTime, type HistoryItem } from '../api'
@@ -14,6 +15,8 @@ const previewMeta = ref<any>(null)
 const metaLoading = ref(false)
 const thumbFailed = ref<Record<number, boolean>>({})
 
+const tools = ref<InstanceType<typeof Toolbox>>()
+const player = ref<HTMLVideoElement>()
 const selected = ref<number[]>([])
 const destination = ref<number|null>(null)
 const jobs = ref<any[]>([])
@@ -151,6 +154,9 @@ onMounted(load)
       <button v-if="subTab==='downloads'" class="btn small" :disabled="!selected.length" @click="retryArchives">仅重试归档</button>
       <button class="btn small danger" :disabled="!selected.length" @click="batch('delete')">批量删记录</button>
     </div>
+    <div class="row" v-if="subTab==='downloads'" style="margin-bottom:14px">
+      <Toolbox ref="tools" :selection="selected.map(id=>items.find(it=>it.id===id)!).filter(Boolean)" @refresh="load" />
+    </div>
     <div v-if="loading" class="empty-box">加载中…</div>
     <div v-else-if="!items.length" class="empty-box">暂无记录</div>
 
@@ -220,7 +226,7 @@ onMounted(load)
           <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ previewItem.title }}</div>
           <button class="btn icon-only" @click="previewItem = null">✕</button>
         </div>
-        <video
+        <video ref="player"
           v-if="['mp4', 'webm', 'mkv', 'mov'].includes(fileExt(previewItem.filepath))"
           controls
           playsinline
@@ -254,6 +260,7 @@ onMounted(load)
 
         <div class="hint mono" style="margin-top: 8px; word-break: break-all">{{ previewItem.filepath }}</div>
         <div class="row" style="margin-top: 14px">
+          <button class="btn" v-if="player" @click="tools?.open('trim',[previewItem],Number(player.currentTime.toFixed(3))); previewItem=null">快速裁剪</button>
           <a class="btn primary" :href="`/api/files/${previewItem.id}?download=1`">下载到本机</a>
           <button class="btn danger" @click="delItem(previewItem, true)">删除磁盘文件</button>
         </div>

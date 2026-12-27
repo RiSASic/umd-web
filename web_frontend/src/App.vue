@@ -9,6 +9,7 @@ import ParseCards from './components/ParseCards.vue'
 import SettingsOverlay from './components/SettingsOverlay.vue'
 import SparkLogo from './components/SparkLogo.vue'
 import TelegramView from './components/TelegramView.vue'
+import Delegate from './components/integrations/Delegate.vue'
 import { doLogout, showToast, store, updateSetting } from './store'
 
 const sourceIcons = {
@@ -30,6 +31,7 @@ function settings(tab: typeof store.settingsTab = 'accounts') {
   store.settingsOpen = true
 }
 const inputText = ref('')
+const delegate = ref<InstanceType<typeof Delegate>>()
 const submitting = ref(false)
 const searchQ = ref('')
 const searchResults = ref<any[]>([])
@@ -47,10 +49,15 @@ const panSections = computed(() => store.sections.filter((s) => s.kind === 'pan'
 async function submitParse() {
   const text = inputText.value.trim()
   if (!text) return
+  if (delegate.value && /^(?:magnet:\?\S+|https?:\/\/[^?#\s]+\.torrent(?:[?#]\S*)?)$/i.test(text)) return delegate.value.open(text)
+  await parseLocal(text)
+}
+
+async function parseLocal(text:string) {
   submitting.value = true
   try {
     await api.post('/api/parse', { text })
-    inputText.value = ''
+    if(inputText.value.trim()===text) inputText.value = ''
     store.tab = 'home'
   } catch (e) {
     showToast((e as Error).message)
@@ -309,6 +316,9 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
           <div v-if="source" class="row spread source-intro">
             <div><b>{{ source[1] }}</b><div class="hint">粘贴{{ source[2] }}后开始解析</div></div>
             <button v-if="source[0] !== 'bt' && source[0] !== 'telegram'" class="btn" @click="settings(source[0])">{{ source[1] }} 账号设置</button>
+          </div>
+          <div class="row" style="justify-content:flex-end;margin-bottom:8px">
+            <Delegate ref="delegate" @local="parseLocal" @submitted="(text)=>{if(inputText.trim()===text) inputText=''}" />
           </div>
           <!-- 无解析卡片时展示 Claude 风格居中问候与大输入框 -->
           <div v-if="!store.cards.length" class="hero-home">

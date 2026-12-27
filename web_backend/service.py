@@ -31,6 +31,7 @@ from app.config import (
 )
 from . import outbound, ssrf, storage
 from .crypto import init_crypto
+from .integrations.quality import details
 from .pan_client import PanClient
 from .tg_desktop_sync import TgDesktopSyncWatcher
 from .tg_downloads import TgHubDownloadManager
@@ -95,7 +96,7 @@ def qr_png_data_uri(text: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
+def serialize_option(opt: core.QualityOption, idx: int, formats=None) -> dict[str, Any]:
     return {
         "index": idx,
         "label": opt.label,
@@ -105,8 +106,7 @@ def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
         "size": opt.size,
         "size_text": core.fmt_size(opt.size) if opt.size else "",
         "audio_only": opt.kind == "audio",
-        "codec": opt.tag or "",
-        "vbr": 0,
+        **details(opt, formats or {}),
         "hdr": "HDR" in (opt.label or "").upper() or "杜比" in (opt.label or ""),
         "kind": opt.kind,
         "note": "",
@@ -115,6 +115,7 @@ def serialize_option(opt: core.QualityOption, idx: int) -> dict[str, Any]:
 
 def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
     info = v.info or {}
+    formats = {str(f.get("format_id")): f for f in info.get("formats") or []}
     is_gal = core.is_gallery(info)
     items = core.gallery_items(info) if is_gal else []
     return {
@@ -134,6 +135,8 @@ def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
                 "kind": it.get("kind") or "image",
                 "thumb": it.get("thumb") or it.get("url") or "",
                 "live": bool(it.get("live")),
+                "width": it.get("width"), "height": it.get("height"),
+                "original": bool(it.get("url")),
             }
             for i, it in enumerate(items)
         ],
@@ -141,7 +144,8 @@ def serialize_video(v: core.ParsedVideo) -> dict[str, Any]:
         "has_subs": bool(info.get("subtitles") or info.get("automatic_captions")),
         "is_live": bool(info.get("is_live")),
         "collection": v.collection,
-        "options": [serialize_option(o, i) for i, o in enumerate(v.options or [])],
+        "bili_cookie": bilibili.is_logged_in() if "bili" in v.url.lower() or "b23.tv" in v.url else False,
+        "options": [serialize_option(o, i, formats) for i, o in enumerate(v.options or [])],
     }
 
 

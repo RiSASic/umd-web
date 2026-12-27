@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import Nodes from './Nodes.vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { api, fmtBytes, fmtTime } from '../../api'
 import { showToast, store } from '../../store'
 const root = '/api/integrations/'
 const scopes = ['stats:read', 'tasks:read', 'tasks:write', 'archive:write']
-const events = ['download.completed', 'download.failed', 'archive.completed', 'archive.failed']
+const events = ['download.completed', 'download.failed', 'archive.completed', 'archive.failed', 'postprocess.completed', 'postprocess.failed', 'delegation.submitted']
 const cfg = ref<any>(),
   jobs = ref<any[]>([]),
   selected = ref<number[]>([])
@@ -53,6 +54,9 @@ const tabs: Record<string, string> = {
   keys: 'API 密钥',
   targets: '存储节点',
   rules: '路由规则',
+  postprocess: '后处理规则',
+  processors: '外部处理器',
+  downloaders: '外部下载器',
   actions: '事件动作',
   jobs: '归档与投递',
 }
@@ -164,6 +168,7 @@ function changeType() {
         {{ label }}
       </button>
     </div>
+    <Nodes v-if="['processors','downloaders','postprocess'].includes(section)" :key="section" :section="section" />
     <div v-for="item in cfg[section] || []" :key="item.id" class="card">
       <div class="row">
         <strong>#{{ item.id }} · {{ item.name }}</strong>
